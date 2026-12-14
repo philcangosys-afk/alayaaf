@@ -104,6 +104,29 @@ export const splitOwnEmployees = <T extends { empId: string; name: string }>(lis
 };
 export const OWN_ATTENDANCE_NOTE = "لا تسجّل حضورك ولا تعدّله بنفسك؛ يسجّله لك مسؤول آخر";
 
+/**
+ * عبارات الملاحظات الثابتة التي يكتبها النظام بالعربية في سجل الحضور (التحضير والتعديل من الإدارة):
+ * تُعرض بلغة الواجهة. ما يكتبه المستخدم بنفسه يبقى كما كُتب.
+ */
+const ATTENDANCE_STOCK_NOTES = [
+  "تحضير جماعي من الإدارة",
+  "تحضير فردي من الإدارة",
+  "تحضير متعدد من حساب الدوام",
+  "إضافة دخول وخروج من حساب الدوام",
+  "حذف الدخول والخروج من حساب الدوام",
+  "تعديل من الإدارة",
+  "إكمال انصراف منسي: من الإدارة",
+  "إكمال انصراف منسي",
+];
+/** «الحالة قبل بصمة الحضور: غائب (من الإدارة)» من دالة بصمة البوابة */
+const PRE_PUNCH_STATUS_NOTE = /الحالة قبل بصمة الحضور: ([^()—]+?) \(من الإدارة\)/g;
+export const localizeAttendanceNote = (note: string, t: (text: string) => string): string => {
+  const text = String(note ?? "");
+  if (!text) return text;
+  const withStatus = text.replace(PRE_PUNCH_STATUS_NOTE, (_match, status: string) => `${t("الحالة قبل بصمة الحضور")}: ${t(status.trim())} (${t("من الإدارة")})`);
+  return ATTENDANCE_STOCK_NOTES.reduce((result, phrase) => result.split(phrase).join(t(phrase)), withStatus);
+};
+
 /** الإجازة اليدوية لا تُخصم من رصيد الإجازات وتمنع احتساب اليوم غيابًا، فيُطلب سببها */
 export const isManualLeaveStatus = (status: unknown) => String(status ?? "").trim() === FUTURE_ALLOWED_STATUS;
 export const manualLeaveNoteError = (status: unknown, notes: unknown): string | null =>

@@ -242,6 +242,38 @@ export const workedSecondsFor = (checkIn: unknown, checkOut: unknown, schedule: 
   return worked - Math.min(breakSeconds, Math.max(0, worked - CONTINUOUS_WORK_MINUTES * 60));
 };
 
+/** حالات الحضور التي يُحتسب فيها اليوم دوامًا كاملًا حين يخلو السجل من وقتي الدخول والخروج */
+const TIMELESS_FULL_DAY_STATUSES = ["حاضر", "عمل عن بعد", "present"];
+/** بداية الدوام المعروضة لليوم المحضَّر بلا أوقات في الجدول المتغير ولمن لا جدول له */
+export const DEFAULT_DAY_START = "08:00";
+
+/**
+ * يوم «حاضر» أو «عمل عن بعد» محفوظ بلا وقتي دخول وخروج (تحضير من الإدارة) في يوم عمل: يُحتسب دوامًا كاملًا.
+ * - الجدول الثابت: الدخول بداية أول فترة والخروج نهاية آخر فترة.
+ * - الجدول المتغير ومن لا جدول له: الدخول 08:00 والخروج بعده بساعات اليوم المطلوبة.
+ * الساعات = ساعات اليوم المطلوبة بالضبط (لا نقص ولا إضافي).
+ * للعرض والحساب في التقارير فقط؛ السجل المحفوظ لا يتغير. يعيد null إن لم ينطبق.
+ */
+export const timelessFullDay = (
+  record: { status?: unknown; checkIn?: unknown; checkOut?: unknown } | null | undefined,
+  schedule: WorkSchedule | null | undefined,
+  workDay: boolean,
+  employeeDailyHours?: number,
+): { checkIn: string; checkOut: string; workedSeconds: number } | null => {
+  if (!record || !workDay) return null;
+  if (!TIMELESS_FULL_DAY_STATUSES.includes(String(record.status ?? "").trim())) return null;
+  if (String(record.checkIn ?? "").trim() || String(record.checkOut ?? "").trim()) return null;
+  const dailyMinutes = requiredDailyMinutes(schedule, employeeDailyHours);
+  if (schedule && !schedule.flexible && schedule.periods.length) {
+    const checkIn = normalizeTime(schedule.periods[0].start);
+    const checkOut = normalizeTime(schedule.periods[schedule.periods.length - 1].end);
+    if (checkIn && checkOut) return { checkIn, checkOut, workedSeconds: dailyMinutes * 60 };
+  }
+  const start = timeToMinutes(DEFAULT_DAY_START) ?? 480;
+  const end = (start + dailyMinutes) % 1440;
+  return { checkIn: DEFAULT_DAY_START, checkOut: `${String(Math.floor(end / 60)).padStart(2, "0")}:${String(end % 60).padStart(2, "0")}`, workedSeconds: dailyMinutes * 60 };
+};
+
 export type ScheduleDraft = {
   name: string;
   type: string;

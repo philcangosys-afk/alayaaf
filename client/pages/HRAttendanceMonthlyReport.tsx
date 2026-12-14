@@ -11,9 +11,9 @@ import { isWeekend, monthRange, riyadhMonth, riyadhToday } from "@/lib/hrDates";
 import { ACTIVE_EMPLOYEE_STATUSES } from "@/lib/hrStatus";
 import { fetchAllRows } from "@/lib/fetchAll";
 import { hrRequestErrorText } from "@/lib/hrErrors";
-import { approvedLeaveDatesByEmployee, loadApprovedLeaves, loadOfficialHolidays, officialHolidayDates } from "@/lib/attendanceManual";
+import { approvedLeaveDatesByEmployee, loadApprovedLeaves, loadOfficialHolidays, localizeAttendanceNote, officialHolidayDates } from "@/lib/attendanceManual";
 import { classifyAttendanceDay, type DayCategory } from "@/lib/attendanceRules";
-import { WEEKDAY_LABELS, dayOfWeek, effectiveLateMinutes, isScheduledWorkDay, loadWorkSchedules, scheduleForEmployee, timeToMinutes, workedSecondsFor } from "@/lib/workSchedule";
+import { WEEKDAY_LABELS, dayOfWeek, effectiveLateMinutes, isScheduledWorkDay, loadWorkSchedules, scheduleForEmployee, timeToMinutes, timelessFullDay, workedSecondsFor } from "@/lib/workSchedule";
 import { loadPayrollPolicy } from "@/lib/payrollCalc";
 
 /** status: نص الخلية المعروض، category: تصنيف اليوم بالقاعدة الموحدة مع حساب الدوام وكشف الرواتب؛
@@ -21,7 +21,10 @@ import { loadPayrollPolicy } from "@/lib/payrollCalc";
 type AttendanceDay = { status: string; notes: string; category: DayCategory; counted?: boolean; checkIn?: string; checkOut?: string; workedSeconds?: number; lateMinutes?: number };
 type MonthlyAttendance = {
   empId: string;
+  /** الاسم بلغة الواجهة: في الإنجليزية «الاسم كامل إنجليزي» (first_name) إن وُجد، وإلا العربي */
   empName: string;
+  /** الاسم العربي المحفوظ (للبحث بالاسمين) */
+  empNameStored: string;
   departmentId: string;
   sectionId: string;
   department: string;
@@ -55,7 +58,7 @@ const LATE_STATUS = "متأخر";
 // حالات الحضور المحفوظة: حاضر | غائب | إجازة | عمل عن بعد ("غياب" صيغة قديمة)
 const PRESENT_STATUSES = ["حاضر", "عمل عن بعد"];
 const LEAVE_STATUSES = [LEAVE_STATUS, "مأمورية"];
-const EMPLOYEE_COLUMNS = "id, emp_id, name, branch_id, branch, department_id, section_id, directorate, department, hire_date, work_schedule";
+const EMPLOYEE_COLUMNS = "id, emp_id, name, first_name, branch_id, branch, department_id, section_id, directorate, department, hire_date, work_schedule, daily_hours";
 const errorCode = (error: unknown) => String((error as { code?: unknown } | null)?.code ?? "");
 /** الموظفون النشطون مع عمود الإعفاء من الحضور؛ قاعدة بيانات بلا عمود attendance_exempt (42703) يُعاد الجلب بدونه */
 const loadActiveEmployees = async () => {
@@ -215,25 +218,29 @@ export function AttendanceMonthlyReportContent({ embedded = false, mode = "statu
             const noteParts: string[] = [];
             // حالة السجل المحفوظ إن اختلفت عن المعروض (مثل غياب مسجّل في يوم راحة أو قبل التعيين)
             if (saved?.status && saved.status !== status) noteParts.push(`${t("المسجّل")}: ${t(saved.status)}`);
-            if (saved?.notes) noteParts.push(saved.notes);
+            if (saved?.notes) noteParts.push(localizeAttendanceNote(saved.notes, t));
             if (!saved && category === "leave") noteParts.push(t("إجازة معتمدة"));
             if (classification.unrecorded) noteParts.push(category === "absent" ? t("لا يوجد تسجيل — يُحتسب غيابًا (الراتب المكتسب حسب الحضور)") : t("يوم عمل بلا تسجيل — لا يُحتسب غيابًا"));
             if (!saved && exempt && category === "none" && workDay && date < today && (!hireDate || date >= hireDate)) noteParts.push(t("معفى من تسجيل الحضور"));
+            // يوم محضَّر من الإدارة بلا أوقات في يوم عمل: دوام كامل بوقتي الجدول وساعاته (السجل المحفوظ لا يتغير)
+            const fullDay = category === "present" && date <= today ? timelessFullDay(saved, schedule, workDay && !holiday, Number(employee.daily_hours)) : null;
+            if (fullDay) noteParts.push(t("بلا بصمة: دوام كامل بأوقات الجدول"));
             attendance[day] = {
               status,
               notes: noteParts.join(" — "),
               category,
               counted: classification.counted,
-              checkIn: saved?.checkIn ?? "",
-              checkOut: saved?.checkOut ?? "",
-              workedSeconds: saved ? workedSecondsFor(saved.checkIn, saved.checkOut, schedule) : 0,
+              checkIn: fullDay?.checkIn ?? saved?.checkIn ?? "",
+              checkOut: fullDay?.checkOut ?? saved?.checkOut ?? "",
+              workedSeconds: fullDay ? fullDay.workedSeconds : saved ? workedSecondsFor(saved.checkIn, saved.checkOut, schedule) : 0,
               lateMinutes: category === "late" ? lateMinutes : 0,
             };
           });
 
           return {
             empId,
-            empName: String(employee.name ?? "-"),
+            empName: (locale === "en" && String(employee.first_name ?? "").trim()) || String(employee.name ?? "-"),
+            empNameStored: String(employee.name ?? ""),
             departmentId,
             sectionId,
             department: departmentNames.get(departmentId) || t("غير مرتبط"),
@@ -274,7 +281,7 @@ export function AttendanceMonthlyReportContent({ embedded = false, mode = "statu
     return data.filter((employee) => {
       if (departmentFilter !== ALL && employee.departmentId !== departmentFilter) return false;
       if (sectionFilter !== ALL && employee.sectionId !== sectionFilter) return false;
-      return !query || employee.empName.toLowerCase().includes(query) || employee.empId.toLowerCase().includes(query);
+      return !query || employee.empName.toLowerCase().includes(query) || employee.empNameStored.toLowerCase().includes(query) || employee.empId.toLowerCase().includes(query);
     });
   }, [data, departmentFilter, sectionFilter, employeeSearch]);
 
@@ -329,7 +336,8 @@ export function AttendanceMonthlyReportContent({ embedded = false, mode = "statu
       ],
       columns: [
         { key: "date", label: t("التاريخ"), width: 13 },
-        { key: "day", label: t("اليوم"), width: 11 },
+        // «اليوم» هنا يوم الأسبوع (ترجمة «اليوم» العامة Today)
+        { key: "day", label: locale === "en" ? t("يوم الأسبوع") : t("اليوم"), width: 11 },
         { key: "checkIn", label: t("دخول"), width: 9 },
         { key: "checkOut", label: t("خروج"), width: 9 },
         { key: "worked", label: t("ساعات الحضور"), width: 11 },

@@ -6477,6 +6477,18 @@ Object.assign(translations, {
   "حذف الدخول والخروج من حساب الدوام": "Check-in and check-out removed from attendance calculation",
 });
 
+// HR-35: ملاحظات الحضور الثابتة بلغة الواجهة
+Object.assign(translations, {
+  "تحضير جماعي من الإدارة": "Group preparation by management",
+  "تحضير فردي من الإدارة": "Individual preparation by management",
+  "إكمال انصراف منسي": "Forgotten check-out completed",
+  "الحالة قبل بصمة الحضور": "Status before the check-in punch",
+  "من الإدارة": "by management",
+  "إكمال انصراف منسي: من الإدارة": "Forgotten check-out completed by management",
+  "بلا بصمة: دوام كامل بأوقات الجدول": "No punch: full day at schedule times",
+  "يوم الأسبوع": "Day",
+});
+
 export function useI18n() {
   const value = useContext(I18nContext);
   if (!value) throw new Error("useI18n must be used inside I18nProvider");

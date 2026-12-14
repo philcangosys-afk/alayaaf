@@ -4,7 +4,7 @@
 import { supabase } from "@/lib/supabaseClient";
 import { eachDate } from "@/lib/hrDates";
 import { classifyAttendanceDay, type DayCategory } from "@/lib/attendanceRules";
-import { effectiveLateMinutes, isScheduledWorkDay, parseSchedule, requiredDailyMinutes, workedSecondsFor, type WorkSchedule } from "@/lib/workSchedule";
+import { effectiveLateMinutes, isScheduledWorkDay, parseSchedule, requiredDailyMinutes, timelessFullDay, workedSecondsFor, type WorkSchedule } from "@/lib/workSchedule";
 import { permissionHoursFromDetails } from "@/lib/attendanceManual";
 
 export type MyAttendanceRecord = {
@@ -156,7 +156,9 @@ export async function loadMyAttendance(from: string, to: string): Promise<{ data
       const attended = day.category === "present" || day.category === "late";
       // الأيام بعد اليوم (تحضير مسبق) واليوم الجاري قبل الانصراف لا تُحسب ساعاتها
       const pending = date > today || (date === today && Boolean(record?.checkIn) && !record?.checkOut);
-      const workedSeconds = record && !pending ? workedSecondsFor(record.checkIn, record.checkOut, schedule) : 0;
+      // يوم محضَّر من الإدارة بلا أوقات في يوم عمل: دوام كامل بوقتي الجدول وساعاته (للعرض؛ السجل المحفوظ لا يتغير)
+      const fullDay = day.category === "present" && !pending ? timelessFullDay(record, schedule, workDay && !holiday, Number(employee.daily_hours ?? 0)) : null;
+      const workedSeconds = fullDay ? fullDay.workedSeconds : record && !pending ? workedSecondsFor(record.checkIn, record.checkOut, schedule) : 0;
       const requiredSeconds = day.requiresHours && !pending ? dailySeconds : 0;
       const permissionSeconds = pending ? 0 : permissionByDate.get(date) ?? 0;
       const deficitSeconds = requiredSeconds ? Math.max(requiredSeconds - workedSeconds - permissionSeconds, 0) : 0;
@@ -174,7 +176,8 @@ export async function loadMyAttendance(from: string, to: string): Promise<{ data
       summary.requiredSeconds += requiredSeconds;
       summary.deficitSeconds += deficitSeconds;
       summary.overtimeSeconds += overtimeSeconds;
-      return { date, category: day.category, counted: day.counted, unrecorded: day.unrecorded, deductibleAbsence: day.deductibleAbsence, workDay, holiday, onLeave, record, lateMinutes, workedSeconds, requiredSeconds, permissionSeconds, deficitSeconds, overtimeSeconds };
+      const shownRecord = record && fullDay ? { ...record, checkIn: fullDay.checkIn, checkOut: fullDay.checkOut } : record;
+      return { date, category: day.category, counted: day.counted, unrecorded: day.unrecorded, deductibleAbsence: day.deductibleAbsence, workDay, holiday, onLeave, record: shownRecord, lateMinutes, workedSeconds, requiredSeconds, permissionSeconds, deficitSeconds, overtimeSeconds };
     });
     // آخر سجل حتى اليوم (لا التحضير المسبق لأيام قادمة)
     const latest = [...records].filter((record) => record.date <= today).sort((a, b) => b.date.localeCompare(a.date))[0] ?? null;

@@ -13,9 +13,9 @@ import { fetchAllRows } from "@/lib/fetchAll";
 import { hrRequestErrorText } from "@/lib/hrErrors";
 import { canManagePerm, readUserSession } from "@/lib/authSession";
 import { useRolePermissions } from "@/hooks/useRolePermissions";
-import { MANUAL_ATTENDANCE_SOURCE, OWN_ATTENDANCE_NOTE, PROTECTED_ATTENDANCE_FILTER, VERIFIED_ATTENDANCE_SOURCE, approvedLeaveDatesByEmployee, isProtectedAttendance, employeeHolidayScope, loadApprovedLeaves, loadAttendanceWriteBlocks, loadOfficialHolidays, lockedKey, manualAttendanceDatesFor, manualAttendanceFutureError, manualAttendanceResultText, manualAttendanceTimeError, officialHolidayDates, permissionHoursFromDetails, saveManualAttendance, scheduleWorkDates, splitOwnEmployees, type ManualAttendanceRow } from "@/lib/attendanceManual";
+import { MANUAL_ATTENDANCE_SOURCE, OWN_ATTENDANCE_NOTE, PROTECTED_ATTENDANCE_FILTER, VERIFIED_ATTENDANCE_SOURCE, approvedLeaveDatesByEmployee, isProtectedAttendance, localizeAttendanceNote, employeeHolidayScope, loadApprovedLeaves, loadAttendanceWriteBlocks, loadOfficialHolidays, lockedKey, manualAttendanceDatesFor, manualAttendanceFutureError, manualAttendanceResultText, manualAttendanceTimeError, officialHolidayDates, permissionHoursFromDetails, saveManualAttendance, scheduleWorkDates, splitOwnEmployees, type ManualAttendanceRow } from "@/lib/attendanceManual";
 import { classifyAttendanceDay, type DayCategory, type DayClassification } from "@/lib/attendanceRules";
-import { WEEKDAY_LABELS, earlyLeaveMinutesFor, effectiveLateMinutes, isScheduledWorkDay, loadWorkSchedules, requiredDailyMinutes, scheduleForEmployee, workedSecondsFor, type WorkSchedule } from "@/lib/workSchedule";
+import { WEEKDAY_LABELS, earlyLeaveMinutesFor, effectiveLateMinutes, isScheduledWorkDay, loadWorkSchedules, requiredDailyMinutes, scheduleForEmployee, timelessFullDay, workedSecondsFor, type WorkSchedule } from "@/lib/workSchedule";
 import { loadPayrollPolicy } from "@/lib/payrollCalc";
 import { useI18n } from "@/i18n";
 import { COMPANY_PROFILE } from "@/lib/companyProfile";
@@ -32,7 +32,10 @@ type BranchOption = { id: string; name: string };
 type Employee = {
   id: string;
   empId: string;
+  /** الاسم بلغة الواجهة: في الإنجليزية «الاسم كامل إنجليزي» (first_name) إن وُجد، وإلا العربي */
   name: string;
+  /** الاسم العربي المحفوظ: لما يُكتب في قاعدة البيانات (emp_name) ومطابقة المستخدم نفسه */
+  storedName: string;
   branchId: string;
   branch: string;
   departmentId: string;
@@ -77,8 +80,6 @@ const CLEARABLE_ATTENDANCE_STATUSES = ["حاضر", "متأخر", "present", "lat
 const ROW_EDIT_STATUSES = ["حاضر", "غائب", "إجازة", "مأمورية", "عمل عن بعد"];
 const ROW_EDIT_NO_TIME_STATUSES = ["غائب", "إجازة", "مأمورية"];
 const ROW_EDIT_NOTE_PREFIX = "تعديل من الإدارة";
-/** عبارات ملاحظات ثابتة يكتبها النظام بالعربية: تُعرض بلغة الواجهة */
-const STOCK_NOTE_PHRASES = [ROW_EDIT_NOTE_PREFIX, "إضافة دخول وخروج من حساب الدوام", "تحضير متعدد من حساب الدوام", "حذف الدخول والخروج من حساب الدوام"];
 type RowDialog = { mode: "edit" | "delete"; row: DailyAttendanceDetail };
 const NAME_LIST_LIMIT = 5;
 const round2 = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -87,7 +88,7 @@ type RowPage = (from: number, to: number) => PromiseLike<{ data: QueryRow[] | nu
 /** fetchAllRows بصيغة { data, error } مثل استعلامات Supabase العادية */
 const fetchPagedRows = (page: RowPage): Promise<{ data: QueryRow[] | null; error: unknown }> =>
   fetchAllRows<QueryRow>(page).then((data) => ({ data, error: null }), (error: unknown) => ({ data: null, error }));
-const EMPLOYEE_COLUMNS = "id, emp_id, name, branch_id, branch, department_id, section_id, directorate, department, job_title, work_schedule, work_location, employment_type, photo_url, daily_hours, base_salary, total_salary, hire_date";
+const EMPLOYEE_COLUMNS = "id, emp_id, name, first_name, branch_id, branch, department_id, section_id, directorate, department, job_title, work_schedule, work_location, employment_type, photo_url, daily_hours, base_salary, total_salary, hire_date";
 const errorCode = (error: unknown) => String((error as { code?: unknown } | null)?.code ?? "");
 /** الموظفون النشطون مع عمود الإعفاء من الحضور؛ قاعدة بيانات بلا عمود attendance_exempt (42703) يُعاد الجلب بدونه */
 const loadActiveEmployees = async () => {
@@ -219,7 +220,6 @@ export default function HRAttendanceCalculate() {
   const [rowReason, setRowReason] = useState("");
   const [rowSaving, setRowSaving] = useState(false);
   const [rowError, setRowError] = useState("");
-  const localizeNote = (note: string) => (locale === "en" ? STOCK_NOTE_PHRASES.reduce((text, phrase) => text.split(phrase).join(t(phrase)), note) : note);
 
   const loadData = async () => {
     // رقم تسلسلي: استجابة تحميل أقدم لا تستبدل نتيجة تحميل أحدث (تغيير الفترة بسرعة)
@@ -274,7 +274,7 @@ export default function HRAttendanceCalculate() {
         const scheduleName = String(row.work_schedule ?? "").trim();
         const schedule = scheduleForEmployee(scheduleResult.schedules, scheduleName);
         return {
-          id: String(row.id), empId: String(row.emp_id ?? row.id), name: String(row.name ?? "-"), branchId: String(row.branch_id ?? ""), branch: branchById.get(String(row.branch_id ?? "")) || t("غير مرتبط"),
+          id: String(row.id), empId: String(row.emp_id ?? row.id), name: (locale === "en" && String(row.first_name ?? "").trim()) || String(row.name ?? "-"), storedName: String(row.name ?? ""), branchId: String(row.branch_id ?? ""), branch: branchById.get(String(row.branch_id ?? "")) || t("غير مرتبط"),
           departmentId: String(row.department_id ?? ""), department: departmentById.get(String(row.department_id ?? "")) || t("غير مرتبط"),
           sectionId: String(row.section_id ?? ""), section: sectionById.get(String(row.section_id ?? "")) || t("غير مرتبط"),
           jobTitle: jobByName.get(String(row.job_title ?? "")) || t(String(row.job_title ?? "")), workSchedule: t(String(row.work_schedule ?? "")), workLocation: locationByName.get(String(row.work_location ?? "")) || t(String(row.work_location ?? "")), employmentType: t(String(row.employment_type ?? "دوام كامل")), photoUrl: String(row.photo_url ?? ""), dailyHours: Number(row.daily_hours ?? 8),
@@ -349,7 +349,7 @@ export default function HRAttendanceCalculate() {
     const departmentMatches = departmentId === ALL || employee.departmentId === departmentId || (!employee.departmentId && employee.department === departments.find((item) => item.id === departmentId)?.name);
     const sectionMatches = sectionId === ALL || employee.sectionId === sectionId || (!employee.sectionId && employee.section === sections.find((item) => item.id === sectionId)?.name);
     const keyword = search.trim().toLowerCase();
-    return selectedEmployeeIds.includes(employee.id) && (branch === ALL || employee.branchId === branch) && departmentMatches && sectionMatches && (jobTitle === ALL || employee.jobTitle === jobTitle) && (workSchedule === ALL || employee.workSchedule === workSchedule) && (workLocation === ALL || employee.workLocation === workLocation) && (statusFilter === "all" || employee[statusFilter] > 0) && (!keyword || [employee.name, employee.empId, employee.department, employee.section, employee.jobTitle, employee.branch].some((value) => value.toLowerCase().includes(keyword)));
+    return selectedEmployeeIds.includes(employee.id) && (branch === ALL || employee.branchId === branch) && departmentMatches && sectionMatches && (jobTitle === ALL || employee.jobTitle === jobTitle) && (workSchedule === ALL || employee.workSchedule === workSchedule) && (workLocation === ALL || employee.workLocation === workLocation) && (statusFilter === "all" || employee[statusFilter] > 0) && (!keyword || [employee.name, employee.storedName, employee.empId, employee.department, employee.section, employee.jobTitle, employee.branch].some((value) => value.toLowerCase().includes(keyword)));
   });
   const detailedRows = useMemo<DailyAttendanceDetail[]>(() => {
     const recordsByEmployeeAndDate = new Map(attendance.map((record) => [`${record.empId}:${record.date}`, record]));
@@ -376,14 +376,16 @@ export default function HRAttendanceCalculate() {
       const dailySeconds = requiredDailyMinutes(employee.schedule, employee.dailyHours) * 60;
       dates.forEach((date) => {
         const record = recordsByEmployeeAndDate.get(`${employee.empId}:${date}`);
-        // ساعات العمل الفعلية: المدة بين الدخول والخروج ناقص ما بين فترات الدوام واستراحة الجدول (مثل الساعات المستحقة)
-        const workedSeconds = record ? workedSecondsFor(record.checkIn, record.checkOut, employee.schedule) : 0;
         const manualOvertimeSeconds = overtimeByEmployeeAndDate.get(`${employee.id}:${date}`) ?? 0;
         const permissionSeconds = permissionByEmployeeAndDate.get(`${employee.empId}:${date}`) ?? 0;
         const holiday = holidayDates.get(employee.id)?.has(date) ?? false;
         const { category, counted, requiresHours, unrecorded, workDay, computedLateMinutes } = classifyEmployeeDay(employee, date, record, { today, holiday, onLeave: leaveDates.get(employee.id)?.has(date) ?? false, countUnrecordedAsAbsent });
         const requiredSeconds = requiresHours ? dailySeconds : 0;
         const attended = category === "present" || category === "late";
+        // يوم محضَّر من الإدارة بلا أوقات في يوم عمل: دوام كامل بوقتي الجدول وساعاته (السجل المحفوظ لا يتغير)
+        const fullDay = category === "present" && date <= today ? timelessFullDay(record, employee.schedule, workDay && !holiday, employee.dailyHours) : null;
+        // ساعات العمل الفعلية: المدة بين الدخول والخروج ناقص ما بين فترات الدوام واستراحة الجدول (مثل الساعات المستحقة)
+        const workedSeconds = fullDay ? fullDay.workedSeconds : record ? workedSecondsFor(record.checkIn, record.checkOut, employee.schedule) : 0;
         // التأخير من بداية الدوام وفترة السماح بجدول الموظف الحالي (ومن السجل لمن لا جدول ثابتًا له)
         const lateSeconds = (attended ? computedLateMinutes : 0) * 60;
         // الخروج المبكر: قبل نهاية آخر فترة دوام بأكثر من فترة السماح، في أيام العمل فقط
@@ -412,8 +414,8 @@ export default function HRAttendanceCalculate() {
           verified: record?.verified ?? false,
           // يوم بلا تسجيل احتُسب غيابًا بإعداد "الراتب المكتسب حسب الحضور" يُميَّز عن الغياب المسجّل
           statusLabel: category === "absent" && unrecorded ? t("غائب (بلا تسجيل)") : t(DAY_LABELS[category]),
-          checkIn: record?.checkIn || "—",
-          checkOut: record?.checkOut || "—",
+          checkIn: fullDay?.checkIn || record?.checkIn || "—",
+          checkOut: fullDay?.checkOut || record?.checkOut || "—",
           worked: formatDuration(workedSeconds),
           required: formatDuration(requiredSeconds),
           late: formatDuration(lateSeconds),
@@ -421,7 +423,7 @@ export default function HRAttendanceCalculate() {
           permission: formatDuration(permissionSeconds),
           deficit: formatDuration(deficitSeconds),
           overtime: formatDuration(overtimeSeconds),
-          notes: localizeNote(record?.notes || ""),
+          notes: [localizeAttendanceNote(record?.notes || "", t), fullDay ? t("بلا بصمة: دوام كامل بأوقات الجدول") : ""].filter(Boolean).join(" — "),
           workedSeconds,
           requiredSeconds,
           lateSeconds,
@@ -469,7 +471,7 @@ export default function HRAttendanceCalculate() {
       && (jobTitle === ALL || employee.jobTitle === jobTitle)
       && (workSchedule === ALL || employee.workSchedule === workSchedule)
       && (workLocation === ALL || employee.workLocation === workLocation)
-      && (!keyword || [employee.name, employee.empId, employee.department, employee.section, employee.jobTitle].some((value) => value.toLowerCase().includes(keyword)));
+      && (!keyword || [employee.name, employee.storedName, employee.empId, employee.department, employee.section, employee.jobTitle].some((value) => value.toLowerCase().includes(keyword)));
   });
   const allSelectableSelected = selectableEmployees.length > 0 && selectableEmployees.every((employee) => selectedEmployeeIds.includes(employee.id));
   const toggleEmployee = (id: string) => setSelectedEmployeeIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
@@ -526,7 +528,7 @@ export default function HRAttendanceCalculate() {
           if (timeError) throw new Error(t(timeError));
           const futureError = manualAttendanceFutureError(actionDate, "حاضر");
           if (futureError) throw new Error(t(futureError));
-          rows = attendanceTargets.map((employee) => ({ emp_id: employee.empId, emp_name: employee.name, department: employee.attendanceDepartment, date: actionDate, check_in: actionCheckIn, check_out: actionCheckOut || null, status: "حاضر", late_minutes: 0, notes: actionReason || "إضافة دخول وخروج من حساب الدوام", prepared_by: "الإدارة", updated_at: updatedAt }));
+          rows = attendanceTargets.map((employee) => ({ emp_id: employee.empId, emp_name: employee.storedName, department: employee.attendanceDepartment, date: actionDate, check_in: actionCheckIn, check_out: actionCheckOut || null, status: "حاضر", late_minutes: 0, notes: actionReason || "إضافة دخول وخروج من حساب الدوام", prepared_by: "الإدارة", updated_at: updatedAt }));
           // التعديل الصريح لموظف واحد يحدّث سجله غير الموثّق؛ لعدة موظفين تُضاف السجلات الناقصة فقط
           overwriteExisting = attendanceTargets.length === 1;
         } else {
@@ -538,7 +540,7 @@ export default function HRAttendanceCalculate() {
           if (futureError) throw new Error(t(futureError));
           rows = datesByEmployee.flatMap(({ employee, dates }) => {
             const off = offDatesFor(employee);
-            return dates.filter((date) => !off.has(date)).map((date) => ({ emp_id: employee.empId, emp_name: employee.name, department: employee.attendanceDepartment, date, check_in: null, check_out: null, status: "حاضر", late_minutes: 0, notes: actionReason || "تحضير متعدد من حساب الدوام", prepared_by: "الإدارة", updated_at: updatedAt }));
+            return dates.filter((date) => !off.has(date)).map((date) => ({ emp_id: employee.empId, emp_name: employee.storedName, department: employee.attendanceDepartment, date, check_in: null, check_out: null, status: "حاضر", late_minutes: 0, notes: actionReason || "تحضير متعدد من حساب الدوام", prepared_by: "الإدارة", updated_at: updatedAt }));
           });
           if (!rows.length) throw new Error(t("كل أيام العمل المحددة عطل رسمية أو إجازات معتمدة للموظفين المختارين"));
         }
@@ -566,7 +568,7 @@ export default function HRAttendanceCalculate() {
         const session = readUserSession() as { empId?: unknown; name?: unknown } | null;
         const ownEmpId = String(session?.empId ?? "").trim();
         const ownName = String(session?.name ?? "").trim();
-        const selfEmployees = ownEmpId ? actionEmployees.filter((employee) => employee.empId.trim() === ownEmpId && (!ownName || employee.name.trim() === ownName)) : [];
+        const selfEmployees = ownEmpId ? actionEmployees.filter((employee) => employee.empId.trim() === ownEmpId && (!ownName || employee.storedName.trim() === ownName || employee.name.trim() === ownName)) : [];
         const otherEmployees = actionEmployees.filter((employee) => !selfEmployees.includes(employee));
         // من لم يُسجَّل راتبه الأساسي يُتخطى ولا يوقف حفظ الباقين
         const withoutSalary = otherEmployees.filter((employee) => !(employee.baseSalary > 0));
@@ -598,7 +600,7 @@ export default function HRAttendanceCalculate() {
         let savedCount = 0;
         const failures: string[] = [];
         for (const employee of eligible) {
-          const { error: saveError } = await supabase.from("overtime_records").insert({ employee_id: employee.id, emp_name: employee.name, date: periodTo, ...(isPeriod ? { period_from: periodFrom } : {}), hours, rate: OVERTIME_RATE, amount: overtimeAmount(employee, hours), status: "معتمد", notes: actionReason || null });
+          const { error: saveError } = await supabase.from("overtime_records").insert({ employee_id: employee.id, emp_name: employee.storedName, date: periodTo, ...(isPeriod ? { period_from: periodFrom } : {}), hours, rate: OVERTIME_RATE, amount: overtimeAmount(employee, hours), status: "معتمد", notes: actionReason || null });
           if (saveError) failures.push(`${employee.name}: ${t(hrRequestErrorText(saveError, "تعذر الحفظ"))}`);
           else savedCount += 1;
         }
@@ -614,11 +616,11 @@ export default function HRAttendanceCalculate() {
         const ownEmpId = String(session?.empId ?? "").trim();
         const ownName = String(session?.name ?? "").trim();
         // الرقم الوظيفي قد يتكرر (EMP-030): نطابق الرقم والاسم معًا إن توفر الاسم
-        const selfEmployees = ownEmpId ? actionEmployees.filter((employee) => employee.empId.trim() === ownEmpId && (!ownName || employee.name.trim() === ownName)) : [];
+        const selfEmployees = ownEmpId ? actionEmployees.filter((employee) => employee.empId.trim() === ownEmpId && (!ownName || employee.storedName.trim() === ownName || employee.name.trim() === ownName)) : [];
         const targets = actionEmployees.filter((employee) => !selfEmployees.includes(employee));
         const selfNote = t("لا تسجّل استئذانًا لنفسك من هنا؛ أرسله طلبًا من البوابة");
         if (!targets.length) throw new Error(selfNote);
-        const { error: saveError } = await supabase.from("hr_requests").insert(targets.map((employee) => ({ emp_id: employee.empId, emp_name: employee.name, request_type: "استئذان", start_date: actionDate, end_date: actionDate, status: "معتمد", details: { hours, reason: actionReason, source: "attendance_calculation" } })));
+        const { error: saveError } = await supabase.from("hr_requests").insert(targets.map((employee) => ({ emp_id: employee.empId, emp_name: employee.storedName, request_type: "استئذان", start_date: actionDate, end_date: actionDate, status: "معتمد", details: { hours, reason: actionReason, source: "attendance_calculation" } })));
         if (saveError) throw saveError;
         changed = true;
         message = `${t("تم تسجيل الاستئذان لـ")} ${formatNumber(targets.length)} ${t("موظف")}${selfEmployees.length ? `${listSeparator}${selfNote}` : ""}`;
