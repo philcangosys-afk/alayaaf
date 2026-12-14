@@ -6433,6 +6433,12 @@ Object.assign(translations, {
   "إعدادات الجدول المطبّقة على الموظف": "Schedule settings applied to the employee",
   "الراحة": "Rest days",
   "أوقات الدوام": "Working hours",
+  "نطاق تسجيل الحضور حول موقع الشركة الرئيسي": "Attendance range around the main company location",
+  "الموقع الذي يحتوي على إحداثيات يمكن تعيينه للموظفين لتسجيل الحضور؛ نطاق الموقع الجديد 10 أمتار، وتعديل الموقع لا يغيّر نطاقه.": "A location with coordinates can be assigned to employees for attendance; a new location's range is 10 meters, and editing a location keeps its range.",
+  "النطاق المسموح": "Allowed range",
+  "المسافة": "Distance",
+  "الدقة": "Accuracy",
+  "متر": "m",
   "تُعدَّل من «إعداد فترات الدوام»، وتُطبَّق على كل موظفي الجدول تلقائيًا.": "Edited in “Work schedule setup” and applied to all of the schedule's employees automatically.",
 });
 

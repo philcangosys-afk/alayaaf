@@ -194,7 +194,7 @@ export default function HROrgWorkLocations() {
                 if (city) setFormCity(city);
               }}
             />
-            <p className="text-xs text-slate-500">{t("الموقع الذي يحتوي على إحداثيات يمكن تعيينه للموظفين كنطاق حضور بمسافة 10 أمتار.")}</p>
+            <p className="text-xs text-slate-500">{t("الموقع الذي يحتوي على إحداثيات يمكن تعيينه للموظفين لتسجيل الحضور؛ نطاق الموقع الجديد 10 أمتار، وتعديل الموقع لا يغيّر نطاقه.")}</p>
             <div className="flex gap-2">
               <Button onClick={handleSave} className="bg-[#004e89] hover:bg-[#003d6d] text-white gap-1"><Save className="h-4 w-4" /> {t("حفظ")}</Button>
               <Button variant="outline" onClick={resetForm} className="gap-1"><X className="h-4 w-4" /> {t("إلغاء")}</Button>

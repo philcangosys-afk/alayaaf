@@ -442,7 +442,7 @@ export default function EmployeePortal() {
           ? t("تسجيل الحضور من البوابة غير مفعّل لك؛ يسجّله لك مسؤول الحضور")
           : check.allowed
           ? `${t("أنت داخل نطاق")} ${check.locationName} — ${t("المسافة")} ${Number(check.distanceMeters).toFixed(1)} ${t("متر")}`
-          : `${t("خارج النطاق أو دقة GPS غير كافية")} — ${t("المسافة")} ${Number(check.distanceMeters).toFixed(1)} ${t("متر")}${locale === "en" ? "," : "،"} ${t("الدقة")} ${Number(check.accuracyMeters).toFixed(1)} ${t("متر")}`,
+          : `${t("خارج النطاق أو دقة GPS غير كافية")} — ${t("المسافة")} ${Number(check.distanceMeters).toFixed(1)} ${t("متر")}${locale === "en" ? "," : "،"} ${t("الدقة")} ${Number(check.accuracyMeters).toFixed(1)} ${t("متر")}${locale === "en" ? "," : "،"} ${t("النطاق المسموح")} ${Number(check.radiusMeters ?? 0).toFixed(0)} ${t("متر")}`,
       );
       if (!check.allowed && showError)
         toast.error(
