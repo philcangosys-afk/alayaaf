@@ -54,7 +54,7 @@ import HRAttendanceCalculate from "./pages/HRAttendanceCalculate";
 import HRAttendanceOvertime from "./pages/HRAttendanceOvertime";
 import HRAttendanceReport from "./pages/HRAttendanceReport";
 import HRAttendancePreparation from "./pages/HRAttendancePreparation";
-import HRAttendanceMonthlyReport from "./pages/HRAttendanceMonthlyReport";
+import HRAttendanceMonthlyReport, { HRAttendanceMonthlyTimesReport } from "./pages/HRAttendanceMonthlyReport";
 import HRAttendanceSchedules from "./pages/HRAttendanceSchedules";
 import Login from "./pages/Login";
 import EmployeeLogin from "./pages/EmployeeLogin";
@@ -217,6 +217,7 @@ const App = () => (
           <Route path="/hr/attendance/report" element={<HRAttendanceReport />} />
           <Route path="/hr/attendance/individual-group" element={<HRAttendancePreparation />} />
           <Route path="/hr/attendance/monthly" element={<HRAttendanceMonthlyReport />} />
+          <Route path="/hr/attendance/monthly-times" element={<HRAttendanceMonthlyTimesReport />} />
           <Route path="/hr/attendance/schedules" element={<HRAttendanceSchedules />} />
           <Route path="/hr/penalties" element={<Navigate to="/hr/penalties/investigations" replace />} />
           <Route path="/hr/penalties/investigations" element={<HRPenaltiesInvestigations />} />

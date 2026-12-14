@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import Layout from "@/components/Layout";
-import { RefreshCw, Download, Printer } from "lucide-react";
+import { RefreshCw, Download, Printer, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/lib/supabaseClient";
 import { toast } from "sonner";
-import { exportReportExcel, printReport, type ReportColumn } from "@/lib/reportExport";
+import { exportReportExcel, printReport, printReportSheets, type ReportColumn, type ReportSheet } from "@/lib/reportExport";
 import { useI18n } from "@/i18n";
 import { isWeekend, monthRange, riyadhMonth, riyadhToday } from "@/lib/hrDates";
 import { ACTIVE_EMPLOYEE_STATUSES } from "@/lib/hrStatus";
@@ -13,11 +13,12 @@ import { fetchAllRows } from "@/lib/fetchAll";
 import { hrRequestErrorText } from "@/lib/hrErrors";
 import { approvedLeaveDatesByEmployee, loadApprovedLeaves, loadOfficialHolidays, officialHolidayDates } from "@/lib/attendanceManual";
 import { classifyAttendanceDay, type DayCategory } from "@/lib/attendanceRules";
-import { effectiveLateMinutes, isScheduledWorkDay, loadWorkSchedules, scheduleForEmployee } from "@/lib/workSchedule";
+import { WEEKDAY_LABELS, dayOfWeek, effectiveLateMinutes, isScheduledWorkDay, loadWorkSchedules, scheduleForEmployee, timeToMinutes, workedSecondsFor } from "@/lib/workSchedule";
 import { loadPayrollPolicy } from "@/lib/payrollCalc";
 
-/** status: نص الخلية المعروض، category: تصنيف اليوم بالقاعدة الموحدة مع حساب الدوام وكشف الرواتب */
-type AttendanceDay = { status: string; notes: string; category: DayCategory; counted?: boolean };
+/** status: نص الخلية المعروض، category: تصنيف اليوم بالقاعدة الموحدة مع حساب الدوام وكشف الرواتب؛
+ * checkIn/checkOut/workedSeconds/lateMinutes من سجل اليوم (لتقرير الحضور الشهري بالأوقات) */
+type AttendanceDay = { status: string; notes: string; category: DayCategory; counted?: boolean; checkIn?: string; checkOut?: string; workedSeconds?: number; lateMinutes?: number };
 type MonthlyAttendance = {
   empId: string;
   empName: string;
@@ -25,7 +26,21 @@ type MonthlyAttendance = {
   sectionId: string;
   department: string;
   section: string;
+  /** اسم جدول الدوام في ملف الموظف (للعرض في كشف الموظف) */
+  schedule: string;
   attendance: Record<number, AttendanceDay>;
+};
+/** status: الحضور والغياب (الحالة فقط)؛ times: تقرير الحضور الشهري بأوقات الدخول والخروج وطباعة كشف لكل موظف (HR-33) */
+export type AttendanceMonthlyMode = "status" | "times";
+/** وقت السجل "HH:MM" بأرقام إنجليزية (24 ساعة)، أو فارغ */
+const clockText = (value: unknown) => {
+  const minutes = timeToMinutes(value);
+  return minutes === null ? "" : `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+};
+/** مدة بالثواني إلى "H:MM" بأرقام إنجليزية، أو فارغ للصفر */
+const durationText = (seconds: number) => {
+  const minutes = Math.round(Math.max(0, seconds) / 60);
+  return minutes ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}` : "";
 };
 type OrganizationOption = { id: string; name: string; departmentId?: string };
 
@@ -65,7 +80,8 @@ const cellStatus = (category: DayCategory, recordStatus: string) => {
   }
 };
 
-export function AttendanceMonthlyReportContent({ embedded = false }: { embedded?: boolean }) {
+export function AttendanceMonthlyReportContent({ embedded = false, mode = "status" }: { embedded?: boolean; mode?: AttendanceMonthlyMode }) {
+  const timesMode = mode === "times";
   const { t, direction, locale, formatNumber } = useI18n();
   const [currentYear, currentMonth] = riyadhMonth().split("-").map(Number);
   const [data, setData] = useState<MonthlyAttendance[]>([]);
@@ -104,7 +120,7 @@ export function AttendanceMonthlyReportContent({ embedded = false }: { embedded?
         // fetchAllRows لتجاوز حد 1000 صف (حضور شهر كامل لكل الموظفين يتجاوزه بسهولة)
         const [employeeRows, attendanceRows, departmentResult, sectionResult, branchResult, holidayResult, leaveResult, scheduleResult, policyResult] = await Promise.all([
           loadActiveEmployees(),
-          fetchAllRows<Record<string, any>>((from, to) => supabase.from("attendance").select("emp_id, date, status, check_in, late_minutes, notes").gte("date", startDate).lte("date", endDate).order("date").order("emp_id").range(from, to)),
+          fetchAllRows<Record<string, any>>((from, to) => supabase.from("attendance").select("emp_id, date, status, check_in, check_out, late_minutes, notes").gte("date", startDate).lte("date", endDate).order("date").order("emp_id").range(from, to)),
           supabase.from("departments").select("id, name, name_en").eq("status", "فعال").order("name"),
           supabase.from("org_sections").select("id, name, name_en, department_id").eq("status", "فعال").order("name"),
           // أسماء الفروع لنطاق العطل الرسمية فقط؛ تعذر تحميلها لا يوقف التقرير
@@ -142,7 +158,7 @@ export function AttendanceMonthlyReportContent({ embedded = false }: { embedded?
         const sectionOptions = (sectionResult.data ?? []).map((row) => ({ id: String(row.id), name: localizedName(row), departmentId: String(row.department_id ?? "") }));
         const departmentNames = new Map(departmentOptions.map((item) => [item.id, item.name]));
         const sectionNames = new Map(sectionOptions.map((item) => [item.id, item.name]));
-        type SavedDay = { status: string; checkIn: string; lateMinutes: number; notes: string };
+        type SavedDay = { status: string; checkIn: string; checkOut: string; lateMinutes: number; notes: string };
         const attendanceByEmployee = new Map<string, Record<number, SavedDay>>();
 
         attendanceRows.forEach((record) => {
@@ -150,7 +166,7 @@ export function AttendanceMonthlyReportContent({ embedded = false }: { embedded?
           const day = Number(String(record.date ?? "").slice(8, 10));
           if (!employeeId || !Number.isInteger(day) || day < 1 || day > daysInMonth) return;
           const employeeDays = attendanceByEmployee.get(employeeId) ?? {};
-          employeeDays[day] = { status: String(record.status ?? "").trim(), checkIn: String(record.check_in ?? ""), lateMinutes: Number(record.late_minutes ?? 0), notes: String(record.notes ?? "") };
+          employeeDays[day] = { status: String(record.status ?? "").trim(), checkIn: String(record.check_in ?? ""), checkOut: String(record.check_out ?? ""), lateMinutes: Number(record.late_minutes ?? 0), notes: String(record.notes ?? "") };
           attendanceByEmployee.set(employeeId, employeeDays);
         });
 
@@ -203,7 +219,16 @@ export function AttendanceMonthlyReportContent({ embedded = false }: { embedded?
             if (!saved && category === "leave") noteParts.push(t("إجازة معتمدة"));
             if (classification.unrecorded) noteParts.push(category === "absent" ? t("لا يوجد تسجيل — يُحتسب غيابًا (الراتب المكتسب حسب الحضور)") : t("يوم عمل بلا تسجيل — لا يُحتسب غيابًا"));
             if (!saved && exempt && category === "none" && workDay && date < today && (!hireDate || date >= hireDate)) noteParts.push(t("معفى من تسجيل الحضور"));
-            attendance[day] = { status, notes: noteParts.join(" — "), category, counted: classification.counted };
+            attendance[day] = {
+              status,
+              notes: noteParts.join(" — "),
+              category,
+              counted: classification.counted,
+              checkIn: saved?.checkIn ?? "",
+              checkOut: saved?.checkOut ?? "",
+              workedSeconds: saved ? workedSecondsFor(saved.checkIn, saved.checkOut, schedule) : 0,
+              lateMinutes: category === "late" ? lateMinutes : 0,
+            };
           });
 
           return {
@@ -213,6 +238,7 @@ export function AttendanceMonthlyReportContent({ embedded = false }: { embedded?
             sectionId,
             department: departmentNames.get(departmentId) || t("غير مرتبط"),
             section: sectionNames.get(sectionId) || t("غير مرتبط"),
+            schedule: scheduleName,
             attendance,
           };
         });
@@ -260,27 +286,90 @@ export function AttendanceMonthlyReportContent({ embedded = false }: { embedded?
     (total, employee) => total + days.filter((day) => { const cell = getAttendanceDay(employee, day); return cell.category === category && cell.counted !== false; }).length,
     0,
   );
+  const pageTitle = timesMode ? t("تقرير الحضور الشهري") : t("الحضور والغياب للموظفين");
+  /** نص خلية اليوم في الطباعة وExcel: الحالة، ومعها وقتا الدخول والخروج في تقرير الحضور الشهري */
+  const cellExportText = (cell: AttendanceDay) => {
+    const status = t(cell.status);
+    if (!timesMode) return status;
+    const times = [clockText(cell.checkIn), clockText(cell.checkOut)].filter(Boolean).join(" - ");
+    return times ? `${status} ${times}` : status;
+  };
   const reportColumns: ReportColumn[] = [
     { key: "empId", label: t("رقم الموظف"), width: 15 },
     { key: "empName", label: t("اسم الموظف"), width: 24 },
     { key: "department", label: t("الإدارة"), width: 18 },
     { key: "section", label: t("القسم"), width: 18 },
-    ...days.map((day) => ({ key: `day${day}`, label: formatNumber(day), width: 8 })),
+    ...days.map((day) => ({ key: `day${day}`, label: formatNumber(day), width: timesMode ? 11 : 8 })),
   ];
   const reportRows = visibleData.map((employee) => ({
     empId: employee.empId,
     empName: employee.empName,
     department: employee.department,
     section: employee.section,
-    ...Object.fromEntries(days.map((day) => [`day${day}`, t(getAttendanceDay(employee, day).status)])),
+    ...Object.fromEntries(days.map((day) => [`day${day}`, cellExportText(getAttendanceDay(employee, day))])),
   }));
   const monthLabel = new Date(safeYear, safeMonth - 1).toLocaleString(localeCode, { month: "long", year: "numeric" });
+  const dateText = (day: number) => `${String(day).padStart(2, "0")}/${String(safeMonth).padStart(2, "0")}/${safeYear}`;
+  const weekdayText = (day: number) => t(WEEKDAY_LABELS[dayOfWeek(dayKey(day))]);
+  /** كشف حضور موظف واحد للشهر (HR-33): كل أيام الشهر بالدخول والخروج وساعات الحضور والتأخير والحالة، وملخصه */
+  const employeeSheet = (employee: MonthlyAttendance): ReportSheet => {
+    const cells = days.map((day) => ({ day, cell: getAttendanceDay(employee, day) }));
+    const countedDays = (category: DayCategory) => cells.filter(({ cell }) => cell.category === category && cell.counted !== false).length;
+    const workedSeconds = cells.reduce((sum, { cell }) => sum + (cell.workedSeconds ?? 0), 0);
+    const lateMinutes = cells.reduce((sum, { cell }) => sum + (cell.counted !== false ? cell.lateMinutes ?? 0 : 0), 0);
+    return {
+      title: t("تقرير الحضور الشهري"),
+      info: [
+        { label: t("اسم الموظف"), value: employee.empName },
+        { label: t("رقم الموظف"), value: employee.empId },
+        { label: t("الإدارة"), value: employee.department },
+        { label: t("القسم"), value: employee.section },
+        { label: t("جدول الدوام"), value: employee.schedule ? t(employee.schedule) : t("بلا جدول") },
+        { label: t("الشهر"), value: monthLabel },
+      ],
+      columns: [
+        { key: "date", label: t("التاريخ"), width: 13 },
+        { key: "day", label: t("اليوم"), width: 11 },
+        { key: "checkIn", label: t("دخول"), width: 9 },
+        { key: "checkOut", label: t("خروج"), width: 9 },
+        { key: "worked", label: t("ساعات الحضور"), width: 11 },
+        { key: "late", label: t("التأخير (دقيقة)"), width: 11 },
+        { key: "status", label: t("الحالة"), width: 15 },
+        { key: "notes", label: t("ملاحظات"), width: 42 },
+      ],
+      rows: cells.map(({ day, cell }) => ({
+        date: dateText(day),
+        day: weekdayText(day),
+        checkIn: clockText(cell.checkIn) || "-",
+        checkOut: clockText(cell.checkOut) || "-",
+        worked: durationText(cell.workedSeconds ?? 0) || "-",
+        late: cell.lateMinutes ? cell.lateMinutes : "-",
+        status: t(cell.status),
+        notes: cell.notes,
+      })),
+      summary: [
+        { label: t("أيام الحضور"), value: countedDays("present") + countedDays("late") },
+        { label: t("منها أيام التأخير"), value: countedDays("late") },
+        { label: t("مجموع دقائق التأخير"), value: lateMinutes },
+        { label: t("أيام الغياب"), value: countedDays("absent") },
+        { label: t("أيام الإجازة"), value: countedDays("leave") },
+        { label: t("إجمالي ساعات الحضور"), value: durationText(workedSeconds) || "0:00" },
+      ],
+    };
+  };
+  const printSheets = (sheets: ReportSheet[], documentTitle: string) => {
+    if (!printReportSheets({ documentTitle, sheets })) toast.error(t("تعذر فتح نافذة الطباعة؛ اسمح بالنوافذ المنبثقة"));
+  };
+  /** كشف موظف واحد: اسم ملف PDF المقترح فيه رقم الموظف واسمه والشهر */
+  const printEmployee = (employee: MonthlyAttendance) => printSheets([employeeSheet(employee)], `${t("تقرير الحضور الشهري")} - ${employee.empId} - ${employee.empName} - ${monthKey}`);
+  /** كل الموظفين الظاهرين بالتصفية، كل موظف في صفحة مستقلة */
+  const printAllEmployees = () => printSheets(visibleData.map(employeeSheet), `${t("تقرير الحضور الشهري")} - ${monthKey}`);
   const reportSummary = [
     { label: t("عدد الموظفين"), value: formatNumber(visibleData.length) },
     { label: t("إجمالي الحضور"), value: formatNumber(countCategory("present")) },
     { label: t("إجمالي الغياب"), value: formatNumber(countCategory("absent")) },
   ];
-  const reportOptions = { title: t("الحضور والغياب للموظفين"), subtitle: monthLabel, columns: reportColumns, rows: reportRows, fileName: `attendance-monthly-${safeYear}-${safeMonth}`, landscape: true, summary: reportSummary };
+  const reportOptions = { title: pageTitle, subtitle: monthLabel, columns: reportColumns, rows: reportRows, fileName: `${timesMode ? "attendance-times" : "attendance-monthly"}-${safeYear}-${safeMonth}`, landscape: true, summary: reportSummary };
   const statusClass = (status: string) => ({
     "حاضر": "bg-green-100 text-green-700",
     "عمل عن بعد": "bg-teal-100 text-teal-700",
@@ -300,11 +389,12 @@ export function AttendanceMonthlyReportContent({ embedded = false }: { embedded?
     <>
       <div className={embedded ? "space-y-5" : "mx-auto max-w-[1800px] space-y-6 p-6"} dir={direction}>
         <div className="flex items-center justify-between gap-3">
-          <h1 className="text-2xl font-bold text-[#004e89]">{t("الحضور والغياب للموظفين")}</h1>
+          <h1 className="text-2xl font-bold text-[#004e89]">{pageTitle}</h1>
           <div className="flex items-center gap-3">
+            {timesMode && <Button variant="outline" onClick={printAllEmployees} disabled={loading || !visibleData.length} className="gap-2" title={t("كل موظف في صفحة مستقلة")}><FileText className="h-4 w-4" />{t("طباعة كشف لكل موظف")}</Button>}
             <Button variant="outline" size="icon" onClick={() => setReloadKey((value) => value + 1)} title={t("تحديث")}><RefreshCw className="h-4 w-4" /></Button>
-            <Button variant="outline" size="icon" onClick={() => printReport(reportOptions)} disabled={!reportRows.length} title={t("طباعة / PDF")}><Printer className="h-4 w-4" /></Button>
-            <Button variant="outline" size="icon" onClick={() => exportReportExcel(reportOptions)} disabled={!reportRows.length} title={t("تحميل Excel")}><Download className="h-4 w-4" /></Button>
+            <Button variant="outline" size="icon" onClick={() => printReport(reportOptions)} disabled={loading || !reportRows.length} title={t("طباعة / PDF")}><Printer className="h-4 w-4" /></Button>
+            <Button variant="outline" size="icon" onClick={() => exportReportExcel(reportOptions)} disabled={loading || !reportRows.length} title={t("تحميل Excel")}><Download className="h-4 w-4" /></Button>
           </div>
         </div>
 
@@ -325,8 +415,8 @@ export function AttendanceMonthlyReportContent({ embedded = false }: { embedded?
           {loading ? <div className="p-8 text-center text-gray-400">{t("جاري التحميل...")}</div> : !visibleData.length ? <div className="p-8 text-center text-gray-400">{t("لا توجد بيانات")}</div> : (
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-xs">
-                <thead><tr className="sticky top-0 z-10 bg-blue-700 font-bold text-white"><th className={`sticky ${side}-0 z-20 min-w-[170px] bg-blue-700 px-2 py-2 ${align}`}>{t("الموظف")}</th><th className={`min-w-[120px] px-2 py-2 ${align}`}>{t("الإدارة")}</th>{days.map((day) => <th key={day} className={`min-w-[40px] px-1 py-2 text-center ${isWeekendDay(day) ? "bg-blue-600" : ""}`}>{formatNumber(day)}</th>)}</tr></thead>
-                <tbody>{visibleData.map((employee, index) => <tr key={employee.empId} className={`${index % 2 === 0 ? "bg-white" : "bg-gray-50"} border-b hover:bg-blue-50`}><td className={`sticky ${side}-0 z-10 bg-inherit px-2 py-1.5 font-medium text-gray-800 ${align}`}>{employee.empName}<br /><span className="text-gray-500">{employee.empId}</span></td><td className={`px-2 py-1.5 ${align}`}>{employee.department}</td>{days.map((day) => { const attendanceDay = getAttendanceDay(employee, day); return <td key={day} title={attendanceDay.notes || t(attendanceDay.status)} className={`border-b border-gray-200 px-0.5 py-1.5 text-center font-medium ${attendanceDay.status === WEEKEND_STATUS ? "bg-gray-50" : statusClass(attendanceDay.status)}`}>{t(attendanceDay.status)}</td>; })}</tr>)}</tbody>
+                <thead><tr className="sticky top-0 z-10 bg-blue-700 font-bold text-white"><th className={`sticky ${side}-0 z-20 min-w-[170px] bg-blue-700 px-2 py-2 ${align}`}>{t("الموظف")}</th><th className={`min-w-[120px] px-2 py-2 ${align}`}>{t("الإدارة")}</th>{days.map((day) => <th key={day} className={`${timesMode ? "min-w-[52px]" : "min-w-[40px]"} px-1 py-2 text-center ${isWeekendDay(day) ? "bg-blue-600" : ""}`}>{formatNumber(day)}{timesMode && <span className="block text-[9px] font-normal">{weekdayText(day)}</span>}</th>)}</tr></thead>
+                <tbody>{visibleData.map((employee, index) => <tr key={employee.empId} className={`${index % 2 === 0 ? "bg-white" : "bg-gray-50"} border-b hover:bg-blue-50`}><td className={`sticky ${side}-0 z-10 bg-inherit px-2 py-1.5 font-medium text-gray-800 ${align}`}><div className="flex items-start justify-between gap-1"><span>{employee.empName}<br /><span className="text-gray-500">{employee.empId}</span></span>{timesMode && <button type="button" onClick={() => printEmployee(employee)} title={t("طباعة كشف الموظف")} aria-label={`${t("طباعة كشف الموظف")} ${employee.empName}`} className="shrink-0 rounded p-1 text-[#004e89] hover:bg-blue-100"><Printer className="h-3.5 w-3.5" /></button>}</div></td><td className={`px-2 py-1.5 ${align}`}>{employee.department}</td>{days.map((day) => { const attendanceDay = getAttendanceDay(employee, day); return <td key={day} title={attendanceDay.notes || t(attendanceDay.status)} className={`border-b border-gray-200 px-0.5 py-1.5 text-center font-medium ${attendanceDay.status === WEEKEND_STATUS ? "bg-gray-50" : statusClass(attendanceDay.status)}`}>{t(attendanceDay.status)}{timesMode && (clockText(attendanceDay.checkIn) || clockText(attendanceDay.checkOut)) && <span dir="ltr" className="mt-0.5 block font-mono text-[10px] font-normal leading-4 text-gray-700">{clockText(attendanceDay.checkIn) || "--:--"}<br />{clockText(attendanceDay.checkOut) || "--:--"}</span>}</td>; })}</tr>)}</tbody>
               </table>
             </div>
           )}
@@ -350,4 +440,9 @@ export function AttendanceMonthlyReportContent({ embedded = false }: { embedded?
 
 export default function HRAttendanceMonthlyReport() {
   return <AttendanceMonthlyReportContent />;
+}
+
+/** تقرير الحضور الشهري (HR-33): نفس بيانات «الحضور والغياب» وقاعدته، مع أوقات الدخول والخروج وكشف PDF لكل موظف */
+export function HRAttendanceMonthlyTimesReport() {
+  return <AttendanceMonthlyReportContent mode="times" />;
 }

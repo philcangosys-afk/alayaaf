@@ -9,6 +9,7 @@ import { employeeErrorText } from "@/components/hr/employeeErrors";
 import { GOSI_TYPE_NON_SAUDI, gosiTypesFor } from "@/lib/gosi";
 import { isSaudiNationality } from "@/lib/hrStatus";
 import { SALARY_PAYMENT_METHODS, UNSPECIFIED_PAYMENT_METHOD, paymentMethodOf } from "@/lib/salaryPaymentMethods";
+import { WEEKDAY_LABELS, loadWorkSchedules, scheduleForEmployee, type WorkSchedule } from "@/lib/workSchedule";
 
 export { employeeErrorText };
 import {
@@ -589,6 +590,8 @@ export default function EmployeeForm({
   const [orgBranches, setOrgBranches] = useState<BranchOpt[]>([]);
   const [orgWorkLocations, setOrgWorkLocations] = useState<string[]>([]);
   const [orgWorkSchedules, setOrgWorkSchedules] = useState<string[]>([]);
+  /** إعدادات كل جدول دوام بالاسم (HR-33): ساعات اليوم وأيام العمل تُطبَّق على الموظف تلقائيًا من جدوله */
+  const [scheduleDetails, setScheduleDetails] = useState<Map<string, WorkSchedule>>(new Map());
   const [employeeRoles, setEmployeeRoles] = useState<string[]>([]);
   const [jobTitles, setJobTitles] = useState<string[]>([]);
   const [subunits, setSubunits] = useState<string[]>([]);
@@ -635,6 +638,8 @@ export default function EmployeeForm({
         : { ...current, branchId: databaseBranches.find((branch) => branch.name.trim() === current.branch.trim())?.id ?? "" });
       setOrgWorkLocations(databaseLocations);
       setOrgWorkSchedules(databaseSchedules);
+      // تفاصيل الجداول لا توقف النموذج إن تعذر تحميلها (يبقى حقل ساعات اليوم يدويًا كما كان)
+      void loadWorkSchedules().then(({ schedules }) => setScheduleDetails(schedules));
       setManagerNames(
         Array.from(new Set(((dir.data as Record<string, unknown>[]) ?? [])
           .map((x) => String(x.name ?? "").trim())
@@ -733,6 +738,13 @@ export default function EmployeeForm({
       // الصورة والمستندات تُرفع بعد الحفظ؛ لا نرسل قيمها هنا
       delete payload.photo_url;
       delete payload.documents;
+      // HR-33: ساعات اليوم لموظف على جدول دوام تُؤخذ من الجدول في الخادم؛ في التعديل لا تُرسل من النموذج
+      // (الإضافة ترسل ساعات الجدول نفسها، يضعها اختيار الجدول في النموذج)
+      const formSchedule = scheduleForEmployee(scheduleDetails, form.workSchedule);
+      const scheduleDrivesHours = mode !== "create" && Boolean(formSchedule);
+      if (scheduleDrivesHours) delete payload.daily_hours;
+      // الإضافة: ساعات الجدول نفسها (ولو اختير الجدول قبل اكتمال تحميل تفاصيل الجداول)
+      if (mode === "create" && formSchedule) payload.daily_hours = Math.round((formSchedule.dailyMinutes / 60) * 100) / 100;
       let savedEmpId = form.empId;
 
       if (mode === "create") {
@@ -762,6 +774,7 @@ export default function EmployeeForm({
         const previous = buildEmployeePayload(initialRef.current);
         delete previous.photo_url;
         delete previous.documents;
+        if (scheduleDrivesHours) delete previous.daily_hours;
         const changes = changedFields(payload, previous);
         const total = computeTotalSalary(form.baseSalary, form.allowances);
         if (round2(initialRef.current.totalSalary) !== total) changes.total_salary = total;
@@ -847,7 +860,7 @@ export default function EmployeeForm({
               onChangeEmail={mode === "edit" && isMainAdmin && form.id ? changeEmployeeEmail : undefined}
             />
           )}
-          {step === 1 && <Step2Job form={form} set={set} departments={orgDepartments} sections={orgSections} jobs={jobTitles} branches={orgBranches} workLocations={orgWorkLocations} workSchedules={orgWorkSchedules} subunits={subunits} managerNames={managerNames} />}
+          {step === 1 && <Step2Job form={form} set={set} departments={orgDepartments} sections={orgSections} jobs={jobTitles} branches={orgBranches} workLocations={orgWorkLocations} workSchedules={orgWorkSchedules} scheduleDetails={scheduleDetails} syncDailyHours={mode === "create"} subunits={subunits} managerNames={managerNames} />}
           {step === 2 && <Step3Financial form={form} set={set} />}
           {step === 3 && <Step4Permissions form={form} togglePermission={togglePermission} setPermissions={(permissions) => set("permissions", permissions)} />}
           {step === 4 && <Step5Insurance form={form} set={set} />}
@@ -1124,7 +1137,7 @@ function Step1Personal({
 }
 
 function Step2Job({
-  form, set, departments, sections, jobs, branches, workLocations, workSchedules, subunits, managerNames,
+  form, set, departments, sections, jobs, branches, workLocations, workSchedules, scheduleDetails, syncDailyHours, subunits, managerNames,
 }: {
   form: EmpFormData;
   set: <K extends keyof EmpFormData>(k: K, v: EmpFormData[K]) => void;
@@ -1134,10 +1147,23 @@ function Step2Job({
   branches: BranchOpt[];
   workLocations: string[];
   workSchedules: string[];
+  scheduleDetails: Map<string, WorkSchedule>;
+  /** الإضافة فقط: اختيار الجدول يضع ساعاته في النموذج (في التعديل تُعرض من الجدول ولا تُرسل، فتبقى القيمة المحفوظة إن أُلغي الجدول) */
+  syncDailyHours: boolean;
   subunits: string[];
   managerNames: string[];
 }) {
-  const { t } = useI18n();
+  const { t, formatNumber, locale } = useI18n();
+  // HR-33: جدول الموظف يحدد ساعات اليوم وأيام العمل والراحة؛ تُعرض هنا مطابقة للجدول ولا تُعدَّل يدويًا
+  const selectedSchedule = scheduleForEmployee(scheduleDetails, form.workSchedule);
+  const scheduleHours = selectedSchedule ? Math.round((selectedSchedule.dailyMinutes / 60) * 100) / 100 : null;
+  const listSeparator = locale === "en" ? ", " : "، ";
+  const dayList = (days: number[]) => days.map((day) => t(WEEKDAY_LABELS[day])).join(listSeparator);
+  const changeSchedule = (value: string) => {
+    set("workSchedule", value);
+    const schedule = syncDailyHours ? scheduleForEmployee(scheduleDetails, value) : null;
+    if (schedule) set("dailyHours", Math.round((schedule.dailyMinutes / 60) * 100) / 100);
+  };
   const availableDepartments = form.branchId
     ? departments.filter((department) => department.branchId === form.branchId || department.id === form.departmentId)
     : departments;
@@ -1266,7 +1292,7 @@ function Step2Job({
 
       {/* Row 7: Work Schedule / Work Time */}
       <div className="grid grid-cols-2 gap-4">
-        <FSelect label={t("جدول العمل")} value={form.workSchedule} onChange={(v) => set("workSchedule", v)} options={workSchedules} placeholder={workSchedules.length ? "--" : t("أضف فترات الدوام من حساب الدوام")} />
+        <FSelect label={t("جدول العمل")} value={form.workSchedule} onChange={changeSchedule} options={workSchedules} placeholder={workSchedules.length ? "--" : t("أضف فترات الدوام من حساب الدوام")} />
         <FSelect label={t("وقت العمل")} value={form.workTime} onChange={(v) => set("workTime", v)} options={WORK_TIMES} placeholder="--" />
       </div>
 
@@ -1275,9 +1301,21 @@ function Step2Job({
         <FSelect label={t("معفي من الحضور اليومي")} value={form.attendanceExempt ? "نعم" : "لا"} onChange={(v) => set("attendanceExempt", v === "نعم")} options={["نعم", "لا"]} />
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">{t("عدد ساعات اليوم")} *</label>
-          <input type="number" value={form.dailyHours} onChange={(e) => set("dailyHours", Number(e.target.value))} min={1} max={24} className={inputCls} />
+          {scheduleHours !== null
+            ? <input type="number" value={scheduleHours} readOnly disabled title={t("من جدول الدوام")} className={cn(inputCls, "cursor-not-allowed bg-gray-100 text-gray-700")} />
+            : <input type="number" value={form.dailyHours} onChange={(e) => set("dailyHours", Number(e.target.value))} min={1} max={24} className={inputCls} />}
         </div>
       </div>
+      {selectedSchedule && (
+        <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs leading-6 text-sky-900">
+          <span className="font-semibold">{t("إعدادات الجدول المطبّقة على الموظف")}:</span>{" "}
+          {t("عدد ساعات اليوم")} {formatNumber(scheduleHours ?? 0)}
+          {" — "}{t("أيام العمل")}: {dayList(selectedSchedule.workDays) || "-"}
+          {" — "}{t("الراحة")}: {dayList([0, 1, 2, 3, 4, 5, 6].filter((day) => !selectedSchedule.workDays.includes(day))) || "-"}
+          {!selectedSchedule.flexible && selectedSchedule.periods.length > 0 && <>{" — "}{t("أوقات الدوام")}: <bdi dir="ltr">{selectedSchedule.periods.map((period) => `${period.start}-${period.end}`).join(" / ")}</bdi></>}
+          <span className="block text-sky-700">{t("تُعدَّل من «إعداد فترات الدوام»، وتُطبَّق على كل موظفي الجدول تلقائيًا.")}</span>
+        </div>
+      )}
 
       {/* Remote Attendance Radio */}
       <div className="flex items-center gap-4 border rounded-lg p-3 bg-gray-50">

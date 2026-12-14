@@ -189,6 +189,11 @@ const hrNavItems: HRNavItem[] = [
         href: "/hr/attendance/monthly",
       },
       {
+        icon: Clock,
+        label: "تقرير الحضور الشهري",
+        href: "/hr/attendance/monthly-times",
+      },
+      {
         icon: FileText,
         label: "تقرير الحضور والانصراف",
         href: "/hr/attendance/report",

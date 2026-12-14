@@ -6421,6 +6421,21 @@ Object.assign(translations, {
   "رواتب الموظف لشهر في فترة الامتياز معتمدة أو مرحّلة أو موقوفة الصرف أو داخل طلب اعتماد معلق؛ لا يُضاف فيه امتياز ولا يُغيَّر مبلغه أو نوعه ولا يُحذف. إن كان الشهر في طلب اعتماد معلق: احذف الطلب من «الطلبات المرسلة» (مرسله) أو يرفضه المعتمد، ثم أضف الامتياز وأعد حساب الكشف وإرساله. لإيقاف امتياز مستمر عدّل شهر الانتهاء": "The employee's payroll for a month in the privilege period is approved, posted, payment-held or in a pending approval request; a privilege cannot be added there, nor its amount or type changed, nor deleted. If the month is in a pending approval request: its sender deletes the request from “Sent requests” or the approver rejects it, then add the privilege and recalculate and resend the statement. To stop an ongoing privilege, edit its end month",
 });
 
+// HR-33: تقرير الحضور الشهري بالأوقات وكشف لكل موظف
+Object.assign(translations, {
+  "التأخير (دقيقة)": "Late (min)",
+  "منها أيام التأخير": "Of which late days",
+  "مجموع دقائق التأخير": "Total late minutes",
+  "طباعة كشف لكل موظف": "Print a sheet per employee",
+  "كل موظف في صفحة مستقلة": "Each employee on a separate page",
+  "طباعة كشف الموظف": "Print employee sheet",
+  "من جدول الدوام": "From the work schedule",
+  "إعدادات الجدول المطبّقة على الموظف": "Schedule settings applied to the employee",
+  "الراحة": "Rest days",
+  "أوقات الدوام": "Working hours",
+  "تُعدَّل من «إعداد فترات الدوام»، وتُطبَّق على كل موظفي الجدول تلقائيًا.": "Edited in “Work schedule setup” and applied to all of the schedule's employees automatically.",
+});
+
 export function useI18n() {
   const value = useContext(I18nContext);
   if (!value) throw new Error("useI18n must be used inside I18nProvider");

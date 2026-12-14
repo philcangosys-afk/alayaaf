@@ -224,6 +224,68 @@ ${summaryHtml}
   return true;
 }
 
+/** ورقة مستقلة في طباعة متعددة الأوراق (مثل كشف حضور موظف واحد): بياناتها في الترويسة، ثم جدولها وملخصها */
+export type ReportSheet = {
+  title: string;
+  /** أزواج «اسم: قيمة» تحت العنوان (اسم الموظف ورقمه وإدارته...) */
+  info?: Array<{ label: string; value: ReportCell }>;
+  columns: ReportColumn[];
+  rows: Record<string, ReportCell>[];
+  summary?: Array<{ label: string; value: ReportCell }>;
+};
+
+/**
+ * طباعة أوراق مستقلة بالثيم الأصفر في نافذة واحدة، كل ورقة تبدأ في صفحة جديدة (HR-33: كشف حضور شهري لكل موظف).
+ * documentTitle عنوان النافذة، وهو الاسم المقترح لملف PDF عند «حفظ بتنسيق PDF».
+ */
+export function printReportSheets({ documentTitle, sheets, landscape = false }: { documentTitle: string; sheets: ReportSheet[]; landscape?: boolean }) {
+  if (!sheets.length) return false;
+  const english = currentLocale() === "en";
+  const printWindow = window.open("", "_blank");
+  if (!printWindow) return false;
+  const indexWidth = 6;
+  // عروض الأعمدة من الورقة الأولى (أوراق الطباعة الواحدة بأعمدة متماثلة)
+  const firstLabels = sheets[0].columns.map((column) => localize(column.label));
+  const firstWidth = sheets[0].columns.reduce((sum, column, index) => sum + columnWidth(column, firstLabels[index]), indexWidth);
+  const css = statementPrintCss({ totalWidth: landscape ? firstWidth : Math.round(firstWidth * 1.45), english, landscape });
+  const sheetHtml = sheets.map((sheet) => {
+    const labels = sheet.columns.map((column) => localize(column.label));
+    const widths = sheet.columns.map((column, index) => columnWidth(column, labels[index]));
+    const totalWidth = widths.reduce((sum, width) => sum + width, indexWidth);
+    const count = sheet.columns.length + 1;
+    const colgroup = `<colgroup><col style="width:${((indexWidth / totalWidth) * 100).toFixed(2)}%">${widths.map((width) => `<col style="width:${((width / totalWidth) * 100).toFixed(2)}%">`).join("")}</colgroup>`;
+    const cell = (column: ReportColumn, value: ReportCell) => escapeReportHtml(column.money ? moneyText(value) : localizeCell(value));
+    const body = sheet.rows.length
+      ? sheet.rows.map((row, index) => `<tr><td>${index + 1}</td>${sheet.columns.map((column) => `<td>${cell(column, row[column.key])}</td>`).join("")}</tr>`).join("")
+      : `<tr><td colspan="${count}" class="empty">${escapeReportHtml(localize("لا توجد بيانات في التقرير"))}</td></tr>`;
+    const info = (sheet.info ?? []).map((item) => `${escapeReportHtml(localize(item.label))}: ${escapeReportHtml(localizeCell(item.value))}`).join(" &nbsp;|&nbsp; ");
+    const header = printBrandHeaderHtml(
+      `<div class="title">${escapeReportHtml(localize(sheet.title))}</div>${info ? `<div class="meta">${info}</div>` : ""}<div class="meta">${escapeReportHtml(`${localize("تاريخ الإصدار")}: ${issueDate()}`)}</div>`,
+      { company: localize("شعار الشركة"), vision: localize("رؤية المملكة 2030") },
+    );
+    const summaryHtml = sheet.summary?.length
+      ? `<table class="summary"><tbody>${sheet.summary.map((item) => `<tr><th>${escapeReportHtml(localize(item.label))}</th><td>${escapeReportHtml(localizeCell(item.value))}</td></tr>`).join("")}</tbody></table>`
+      : "";
+    return `<section class="sheet"><table>${colgroup}<thead><tr class="brand-row"><th colspan="${count}">${header}</th></tr><tr class="cols"><th>${english ? "#" : "م"}</th>${labels.map((label) => `<th>${escapeReportHtml(label)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>${summaryHtml}</section>`;
+  }).join("");
+  printWindow.document.write(`<!doctype html>
+<html dir="${english ? "ltr" : "rtl"}" lang="${english ? "en" : "ar"}"><head><meta charset="utf-8"><title>${escapeReportHtml(localize(documentTitle))}</title>
+<style>
+${css}
+.sheet{break-after:page;page-break-after:always}
+.sheet:last-of-type{break-after:auto;page-break-after:auto}
+.sheet table{font-size:10.5px}
+.sheet td{height:21px;padding:2px 4px}
+.sheet thead tr.cols th{padding:3px 4px}
+.sheet .summary{margin-top:6px;break-inside:avoid;page-break-inside:avoid}
+.sheet .summary td,.sheet .summary th{padding:2px 10px}
+</style></head><body>
+${sheetHtml}
+<script>window.onload=()=>setTimeout(()=>window.print(),250)</script></body></html>`);
+  printWindow.document.close();
+  return true;
+}
+
 /** Excel تقرير بالثيم الأصفر: نفس الترويسة والرأس الأصفر والحدود السوداء، والإجمالي بالأصفر، والملخص أسفله */
 async function exportStatementReportExcel({ title, subtitle, columns, rows, fileName, summary = [], totals, landscape = false }: ReportExportOptions) {
   const english = currentLocale() === "en";
