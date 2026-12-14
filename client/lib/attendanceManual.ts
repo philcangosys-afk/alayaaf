@@ -132,9 +132,12 @@ export const permissionHoursFromDetails = (details: Record<string, unknown>) => 
   return start !== null && end !== null && end > start ? (end - start) / 3600 : 0;
 };
 
-/** ما يمنع الكتابة: أرقام المستخدم الوظيفية، و"الرقم|الشهر" للأشهر المقفلة (رواتبها معتمدة أو مرحّلة) */
-export type AttendanceWriteBlocks = { own: Set<string>; locked: Set<string> };
-const EMPTY_BLOCKS = (): AttendanceWriteBlocks => ({ own: new Set(), locked: new Set() });
+/**
+ * ما يمنع الكتابة: أرقام المستخدم الوظيفية (own)، و"الرقم|الشهر" للأشهر المقفلة (رواتبها معتمدة أو مرحّلة).
+ * self (HR-34): أرقام المستخدم الوظيفية لإعدادات حضوره (موقع الحضور)؛ قبل HR-34 = own.
+ */
+export type AttendanceWriteBlocks = { own: Set<string>; locked: Set<string>; self: Set<string> };
+const EMPTY_BLOCKS = (): AttendanceWriteBlocks => ({ own: new Set(), locked: new Set(), self: new Set() });
 export const lockedKey = (empId: unknown, date: unknown) => `${String(empId ?? "").trim()}|${String(date ?? "").slice(0, 7)}`;
 
 /** يقرأ ما يمنع الكتابة من الخادم قبل الحفظ، حتى لا يُرفض أمر كامل بسبب سجل واحد؛ قاعدة بيانات بلا الدالة: لا موانع */
@@ -146,13 +149,15 @@ export async function loadAttendanceWriteBlocks(empIds: string[], from: string, 
       const code = String((error as { code?: unknown }).code ?? "");
       return code === "PGRST202" || code === "42883" ? { blocks: EMPTY_BLOCKS(), error: null } : { blocks: EMPTY_BLOCKS(), error };
     }
-    const payload = (data ?? {}) as { own?: unknown; locked?: unknown };
-    const own = new Set((Array.isArray(payload.own) ? payload.own : []).map((value) => String(value ?? "").trim()).filter(Boolean));
+    const payload = (data ?? {}) as { own?: unknown; locked?: unknown; self?: unknown };
+    const empIdSet = (values: unknown) => new Set((Array.isArray(values) ? values : []).map((value) => String(value ?? "").trim()).filter(Boolean));
+    const own = empIdSet(payload.own);
+    const self = Array.isArray(payload.self) ? empIdSet(payload.self) : own;
     const locked = new Set((Array.isArray(payload.locked) ? payload.locked : []).map((item) => {
       const row = (item ?? {}) as Record<string, unknown>;
       return `${String(row.emp_id ?? "").trim()}|${String(row.month ?? "").slice(0, 7)}`;
     }));
-    return { blocks: { own, locked }, error: null };
+    return { blocks: { own, locked, self }, error: null };
   } catch (error) {
     return { blocks: EMPTY_BLOCKS(), error };
   }
@@ -242,32 +247,52 @@ export async function saveManualAttendance(rows: ManualAttendanceRow[], options:
     result.saved += inserted;
     result.skippedConcurrent += part.length - inserted;
   }
-  // التحديث بشرط أن السجل ما زال غير موثّق؛ إن وثّقه الموظف أثناء الحفظ لا يُستبدل
+  // التحديث بشرط أن السجل ما زال غير موثّق؛ إن وثّقه الموظف أثناء الحفظ لا يُستبدل.
+  // HR-34: التعديل بالمعرّف بعد قراءته (شرط or في أمر تعديل مع select يرفضه PostgREST: "column ... does not exist")
   for (const row of toUpdate) {
-    const { data, error } = await supabase
+    const { data: target, error: findError } = await supabase
       .from("attendance")
-      .update(row)
+      .select("id")
       .eq("emp_id", row.emp_id)
       .eq("date", row.date)
       .eq("location_verified", false)
       .is("check_in_latitude", null)
       .is("check_out_latitude", null)
       .or(`entry_source.is.null,entry_source.neq.${VERIFIED_ATTENDANCE_SOURCE}`)
+      .limit(1);
+    if (findError) return { ...result, error: findError };
+    const targetId = target?.[0]?.id;
+    if (!targetId) { result.skippedConcurrent += 1; continue; }
+    const { data, error } = await supabase
+      .from("attendance")
+      .update(row)
+      .eq("id", targetId)
+      .eq("location_verified", false)
+      .is("check_in_latitude", null)
+      .is("check_out_latitude", null)
       .select("id");
     if (error) return { ...result, error };
     const updated = data?.length ?? 0;
     result.saved += updated;
     if (!updated) result.skippedConcurrent += 1;
   }
-  // إكمال الانصراف المنسي: الانصراف والملاحظة فقط (قاعدة البيانات تمنع تعديل ما سجّله الموظف وتطلب الملاحظة)
+  // إكمال الانصراف المنسي: الانصراف والملاحظة فقط (قاعدة البيانات تطلب الملاحظة)، والسجل ما زال بلا انصراف
   for (const { row, notes } of toComplete) {
-    const { data, error } = await supabase
+    const { data: target, error: findError } = await supabase
       .from("attendance")
-      .update({ check_out: row.check_out, notes, updated_at: row.updated_at ?? new Date().toISOString() })
+      .select("id, check_out")
       .eq("emp_id", row.emp_id)
       .eq("date", row.date)
       .or("check_out.is.null,check_out.eq.")
-      .select("id");
+      .limit(1);
+    if (findError) return { ...result, error: findError };
+    const found = target?.[0] as { id?: unknown; check_out?: unknown } | undefined;
+    if (!found?.id) { result.skippedConcurrent += 1; continue; }
+    const pending = supabase
+      .from("attendance")
+      .update({ check_out: row.check_out, notes, updated_at: row.updated_at ?? new Date().toISOString() })
+      .eq("id", String(found.id));
+    const { data, error } = await (found.check_out === null || found.check_out === undefined ? pending.is("check_out", null) : pending.eq("check_out", "")).select("id");
     if (error) return { ...result, error };
     const updated = data?.length ?? 0;
     result.saved += updated;

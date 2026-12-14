@@ -149,7 +149,8 @@ export default function HRAttendancePreparation() {
     const { blocks, error: blocksError } = await loadAttendanceWriteBlocks(chosen.map((employee) => employee.empId), today, today);
     // إن تعذر سؤال الخادم يُفصل سجل المستخدم من الجلسة كما كان، ولا يُعتمد على أنه مدير النظام
     const sessionOwn = new Set(splitOwnEmployees(chosen, ownAllowed && !blocksError).own.map((employee) => employee.id));
-    const ownSelected = chosen.filter((employee) => sessionOwn.has(employee.id) || blocks.own.has(employee.empId.trim()));
+    // HR-34: self = سجل المستخدم لإعدادات حضوره (own صار فارغًا لأن من يدير الحضور يحضّر نفسه)
+    const ownSelected = chosen.filter((employee) => sessionOwn.has(employee.id) || blocks.self.has(employee.empId.trim()));
     const employeeIds = chosen.filter((employee) => !ownSelected.includes(employee)).map((employee) => employee.id);
     if (employeeIds.length === 0) { toast.error(t("لا تعيّن موقع حضورك بنفسك؛ يعيّنه لك مسؤول آخر")); return; }
     setLocationSaving(true);
@@ -190,7 +191,8 @@ export default function HRAttendancePreparation() {
   const handlePrepare = async () => {
     if (prepareInFlight.current) return;
     if (!canPrepare) return toast.error(t("ليس لديك صلاحية تسجيل حضور الموظفين"));
-    const { own: ownChosen, others: chosen } = splitOwnEmployees(employees.filter((employee) => selected.has(employee.id)), ownAllowed);
+    // HR-34: كل من يملك إدارة الحضور يحضّر نفسه أيضًا (موانع الخادم تبقى الحكم قبل تطبيق HR-34)
+    const { own: ownChosen, others: chosen } = splitOwnEmployees(employees.filter((employee) => selected.has(employee.id)), true);
     if (chosen.length === 0) return toast.error(t(ownChosen.length ? OWN_ATTENDANCE_NOTE : "اختر موظفًا واحدًا على الأقل"));
     if (!fromDate || !toDate) return toast.error(t("حدد تاريخ البداية وتاريخ النهاية"));
     if (fromDate > toDate) return toast.error(t("تاريخ البداية يجب أن يكون قبل أو مساويًا لتاريخ النهاية"));

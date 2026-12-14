@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Layout from "@/components/Layout";
-import { Download, Printer, RefreshCw, Search } from "lucide-react";
+import { Download, Pencil, Printer, RefreshCw, Search, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/lib/supabaseClient";
 import { exportReportExcel, type ReportColumn } from "@/lib/reportExport";
@@ -9,8 +11,9 @@ import { daysInclusive, eachDate, monthRange, riyadhMonth, riyadhToday } from "@
 import { ACTIVE_EMPLOYEE_STATUSES, isApprovedStatus, isRejectedStatus } from "@/lib/hrStatus";
 import { fetchAllRows } from "@/lib/fetchAll";
 import { hrRequestErrorText } from "@/lib/hrErrors";
-import { fetchIsMainAdmin, isMainAdminSession, readUserSession } from "@/lib/authSession";
-import { MANUAL_ATTENDANCE_SOURCE, OWN_ATTENDANCE_NOTE, PROTECTED_ATTENDANCE_FILTER, VERIFIED_ATTENDANCE_SOURCE, approvedLeaveDatesByEmployee, employeeHolidayScope, loadApprovedLeaves, loadAttendanceWriteBlocks, loadOfficialHolidays, lockedKey, manualAttendanceDatesFor, manualAttendanceFutureError, manualAttendanceResultText, manualAttendanceTimeError, officialHolidayDates, permissionHoursFromDetails, saveManualAttendance, scheduleWorkDates, splitOwnEmployees, type ManualAttendanceRow } from "@/lib/attendanceManual";
+import { canManagePerm, readUserSession } from "@/lib/authSession";
+import { useRolePermissions } from "@/hooks/useRolePermissions";
+import { MANUAL_ATTENDANCE_SOURCE, OWN_ATTENDANCE_NOTE, PROTECTED_ATTENDANCE_FILTER, VERIFIED_ATTENDANCE_SOURCE, approvedLeaveDatesByEmployee, isProtectedAttendance, employeeHolidayScope, loadApprovedLeaves, loadAttendanceWriteBlocks, loadOfficialHolidays, lockedKey, manualAttendanceDatesFor, manualAttendanceFutureError, manualAttendanceResultText, manualAttendanceTimeError, officialHolidayDates, permissionHoursFromDetails, saveManualAttendance, scheduleWorkDates, splitOwnEmployees, type ManualAttendanceRow } from "@/lib/attendanceManual";
 import { classifyAttendanceDay, type DayCategory, type DayClassification } from "@/lib/attendanceRules";
 import { WEEKDAY_LABELS, earlyLeaveMinutesFor, effectiveLateMinutes, isScheduledWorkDay, loadWorkSchedules, requiredDailyMinutes, scheduleForEmployee, workedSecondsFor, type WorkSchedule } from "@/lib/workSchedule";
 import { loadPayrollPolicy } from "@/lib/payrollCalc";
@@ -55,11 +58,12 @@ type Employee = {
   /** معفى من الحضور (attendance_exempt) */
   attendanceExempt: boolean;
 };
-type AttendanceRecord = { empId: string; date: string; status: string; checkIn: string; checkOut: string; lateMinutes: number; notes: string };
+/** id وverified (بصمة الجوال الموثّقة) لتعديل السجل أو حذفه من جدول الأيام (HR-34) */
+type AttendanceRecord = { id: string; empId: string; date: string; status: string; checkIn: string; checkOut: string; lateMinutes: number; notes: string; verified: boolean; updatedAt: string };
 /** periodFrom: بداية فترة الساعات الإضافية (HR-11)، وdate نهايتها؛ فارغ = يوم واحد */
 type OvertimeRecord = { employeeId: string; date: string; hours: number; periodFrom: string };
 type PermissionRecord = { empId: string; date: string; hours: number };
-type DailyAttendanceDetail = Employee & { rowId: string; date: string; category: DayCategory; statusLabel: string; checkIn: string; checkOut: string; worked: string; required: string; late: string; earlyLeave: string; permission: string; deficit: string; overtime: string; notes: string; counted: boolean; unrecorded: boolean; hasRecord: boolean; workedSeconds: number; requiredSeconds: number; lateSeconds: number; earlyLeaveSeconds: number; permissionSeconds: number; deficitSeconds: number; overtimeSeconds: number };
+type DailyAttendanceDetail = Employee & { rowId: string; date: string; category: DayCategory; statusLabel: string; checkIn: string; checkOut: string; worked: string; required: string; late: string; earlyLeave: string; permission: string; deficit: string; overtime: string; notes: string; counted: boolean; unrecorded: boolean; hasRecord: boolean; recordId: string; recordStatus: string; recordCheckIn: string; recordCheckOut: string; recordNotes: string; recordUpdatedAt: string; verified: boolean; workedSeconds: number; requiredSeconds: number; lateSeconds: number; earlyLeaveSeconds: number; permissionSeconds: number; deficitSeconds: number; overtimeSeconds: number };
 type EmployeeSummary = Employee & { present: number; absent: number; late: number; leave: number; unrecordedDays: number; recorded: number; attendanceRate: number };
 type DepartmentSummary = { id: string; department: string; employees: number; present: number; absent: number; late: number; leave: number; attendanceRate: number };
 
@@ -69,6 +73,13 @@ const unique = (values: string[]) => [...new Set(values.map((value) => value.tri
 const OVERTIME_RATE = 1.5;
 /** حالات الحضور التي يمسح منها "حذف دخول/خروج" الأوقات (لا الإجازة ولا المأمورية ولا العمل عن بعد ولا العطل) */
 const CLEARABLE_ATTENDANCE_STATUSES = ["حاضر", "متأخر", "present", "late"];
+/** HR-34: حالات نافذة تعديل سجل اليوم؛ الغياب والإجازة والمأمورية بلا أوقات */
+const ROW_EDIT_STATUSES = ["حاضر", "غائب", "إجازة", "مأمورية", "عمل عن بعد"];
+const ROW_EDIT_NO_TIME_STATUSES = ["غائب", "إجازة", "مأمورية"];
+const ROW_EDIT_NOTE_PREFIX = "تعديل من الإدارة";
+/** عبارات ملاحظات ثابتة يكتبها النظام بالعربية: تُعرض بلغة الواجهة */
+const STOCK_NOTE_PHRASES = [ROW_EDIT_NOTE_PREFIX, "إضافة دخول وخروج من حساب الدوام", "تحضير متعدد من حساب الدوام", "حذف الدخول والخروج من حساب الدوام"];
+type RowDialog = { mode: "edit" | "delete"; row: DailyAttendanceDetail };
 const NAME_LIST_LIMIT = 5;
 const round2 = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 type QueryRow = Record<string, any>;
@@ -148,13 +159,9 @@ export default function HRAttendanceCalculate() {
   // فاصل القوائم في الرسائل والنصوص المعروضة: «، » بالعربية و«, » بالإنجليزية
   const listSeparator = locale === "en" ? ", " : "، ";
   const initialRange = monthRange(riyadhMonth());
-  // HR-25: مدير النظام يسجّل حضوره ويعدّله بنفسه (حكم قاعدة البيانات حيًّا، والدور المحفوظ حتى يصل)
-  const [ownAllowed, setOwnAllowed] = useState(() => isMainAdminSession());
-  useEffect(() => {
-    let cancelled = false;
-    void fetchIsMainAdmin().then((value) => { if (!cancelled) setOwnAllowed(value); });
-    return () => { cancelled = true; };
-  }, []);
+  // HR-34 (قرار المالك): من يدير الحضور يسجّل حضوره ويعدّله بنفسه؛ قاعدة البيانات هي الحكم
+  // (قبل تطبيق HR-34 ترفض سجل المستخدم فيُتخطى بموانع الخادم get_attendance_write_blocks)
+  const ownAllowed = true;
   const [dateFrom, setDateFrom] = useState(initialRange.from);
   const [dateTo, setDateTo] = useState(initialRange.to);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -202,6 +209,17 @@ export default function HRAttendanceCalculate() {
   const [pageSize, setPageSize] = useState(10);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // HR-34: تعديل سجل يوم أو حذفه من جدول الأيام (ومنها بصمة الجوال الموثّقة بسبب مكتوب)
+  const { permissions: livePerms } = useRolePermissions();
+  const canManageAttendance = canManagePerm(livePerms, "hr.attendance", "module.hr");
+  const [rowDialog, setRowDialog] = useState<RowDialog | null>(null);
+  const [rowStatus, setRowStatus] = useState("حاضر");
+  const [rowCheckIn, setRowCheckIn] = useState("");
+  const [rowCheckOut, setRowCheckOut] = useState("");
+  const [rowReason, setRowReason] = useState("");
+  const [rowSaving, setRowSaving] = useState(false);
+  const [rowError, setRowError] = useState("");
+  const localizeNote = (note: string) => (locale === "en" ? STOCK_NOTE_PHRASES.reduce((text, phrase) => text.split(phrase).join(t(phrase)), note) : note);
 
   const loadData = async () => {
     // رقم تسلسلي: استجابة تحميل أقدم لا تستبدل نتيجة تحميل أحدث (تغيير الفترة بسرعة)
@@ -212,7 +230,7 @@ export default function HRAttendanceCalculate() {
       const [employeeResult, attendanceResult, overtimeResult, permissionResult, departmentResult, sectionResult, branchResult, jobResult, scheduleResult, locationResult, holidayResult, leaveResult, policyResult] = await Promise.all([
         // الجداول التي قد تتجاوز 1000 صف تُجلب على دفعات
         loadActiveEmployees(),
-        fetchPagedRows((from, to) => supabase.from("attendance").select("emp_id, date, status, check_in, check_out, late_minutes, notes").gte("date", dateFrom).lte("date", dateTo).order("date").order("emp_id").range(from, to)),
+        fetchPagedRows((from, to) => supabase.from("attendance").select("id, emp_id, date, status, check_in, check_out, late_minutes, notes, entry_source, location_verified, check_in_latitude, check_out_latitude, updated_at").gte("date", dateFrom).lte("date", dateTo).order("date").order("emp_id").range(from, to)),
         // الحالة تُقرأ بـ isApprovedStatus (تشمل "موافق") بدل قائمة ثابتة.
         // سجل الفترة يُحفظ بتاريخ نهايتها وهي داخل شهر واحد: تُجلب السجلات حتى نهاية شهر آخر يوم معروض لتدخل الفترات التي تبدأ داخله.
         // "*" لا يفشل إن لم يُطبَّق عمود period_from بعد
@@ -289,7 +307,7 @@ export default function HRAttendanceCalculate() {
       setDepartments(departmentRows);
       setSections(sectionRows);
       setEmployees(loadedEmployees);
-      setAttendance((attendanceResult.data ?? []).map((row) => ({ empId: String(row.emp_id ?? ""), date: String(row.date ?? "").slice(0, 10), status: String(row.status ?? ""), checkIn: String(row.check_in ?? ""), checkOut: String(row.check_out ?? ""), lateMinutes: Number(row.late_minutes ?? 0), notes: String(row.notes ?? "") })));
+      setAttendance((attendanceResult.data ?? []).map((row) => ({ id: String(row.id ?? ""), empId: String(row.emp_id ?? ""), date: String(row.date ?? "").slice(0, 10), status: String(row.status ?? ""), checkIn: String(row.check_in ?? ""), checkOut: String(row.check_out ?? ""), lateMinutes: Number(row.late_minutes ?? 0), notes: String(row.notes ?? ""), verified: isProtectedAttendance(row), updatedAt: String(row.updated_at ?? "") })));
       setOvertimeRecords((overtimeResult.data ?? []).filter((row) => isApprovedStatus(row.status)).map((row) => ({ employeeId: String(row.employee_id ?? ""), date: String(row.date ?? "").slice(0, 10), hours: Number(row.hours ?? 0), periodFrom: String(row.period_from ?? "").slice(0, 10) })).filter((record) => (record.periodFrom || record.date) <= dateTo));
       setPermissionRecords((permissionResult.data ?? []).filter((row) => isApprovedStatus(row.status)).map((row) => { const details = row.details && typeof row.details === "object" ? row.details as Record<string, unknown> : {}; return { empId: String(row.emp_id ?? ""), date: String(row.start_date ?? "").slice(0, 10), hours: permissionHoursFromDetails(details) }; }));
       setBranches(branchRows);
@@ -385,6 +403,13 @@ export default function HRAttendanceCalculate() {
           counted,
           unrecorded,
           hasRecord: Boolean(record),
+          recordId: record?.id ?? "",
+          recordStatus: record?.status ?? "",
+          recordCheckIn: record?.checkIn ?? "",
+          recordCheckOut: record?.checkOut ?? "",
+          recordNotes: record?.notes ?? "",
+          recordUpdatedAt: record?.updatedAt ?? "",
+          verified: record?.verified ?? false,
           // يوم بلا تسجيل احتُسب غيابًا بإعداد "الراتب المكتسب حسب الحضور" يُميَّز عن الغياب المسجّل
           statusLabel: category === "absent" && unrecorded ? t("غائب (بلا تسجيل)") : t(DAY_LABELS[category]),
           checkIn: record?.checkIn || "—",
@@ -396,7 +421,7 @@ export default function HRAttendanceCalculate() {
           permission: formatDuration(permissionSeconds),
           deficit: formatDuration(deficitSeconds),
           overtime: formatDuration(overtimeSeconds),
-          notes: record?.notes || "",
+          notes: localizeNote(record?.notes || ""),
           workedSeconds,
           requiredSeconds,
           lateSeconds,
@@ -431,7 +456,7 @@ export default function HRAttendanceCalculate() {
     ? [{ key: "name", label: t("اسم الموظف") }, { key: "empId", label: t("رقم الموظف") }, { key: "date", label: t("التاريخ") }, { key: "statusLabel", label: t("الحالة") }, { key: "checkIn", label: t("دخول") }, { key: "checkOut", label: t("خروج") }, { key: "worked", label: t("ساعات الحضور") }, { key: "required", label: t("الساعات المستحقة") }, { key: "late", label: t("ساعات التأخير") }, { key: "earlyLeave", label: t("خروج مبكر") }, { key: "permission", label: t("ساعات الاستئذان") }, { key: "deficit", label: t("ساعات النقص") }, { key: "overtime", label: t("الساعات الإضافية") }, ...(showNotes ? [{ key: "notes", label: t("ملاحظات") }] : [])]
     : [{ key: "department", label: t("الإدارة") }, { key: "employees", label: t("عدد الموظفين") }, { key: "present", label: t("حاضر") }, { key: "absent", label: t("غائب") }, { key: "late", label: t("متأخر") }, { key: "leave", label: t("إجازة") }, { key: "attendanceRate", label: t("نسبة الحضور") }];
   // تُستبعد الحقول الداخلية (المنطقية وجدول الدوام) من صفوف التصدير
-  const reportRows = mode === "employees" ? visibleDetailedRows.map(({ counted: _counted, unrecorded: _unrecorded, hasRecord: _hasRecord, schedule: _schedule, scheduleMissing: _scheduleMissing, attendanceExempt: _attendanceExempt, ...row }) => row) : departmentSummaries.map((row) => ({ ...row, attendanceRate: `${row.attendanceRate.toFixed(1)}%` }));
+  const reportRows = mode === "employees" ? visibleDetailedRows.map(({ counted: _counted, unrecorded: _unrecorded, hasRecord: _hasRecord, verified: _verified, schedule: _schedule, scheduleMissing: _scheduleMissing, attendanceExempt: _attendanceExempt, ...row }) => row) : departmentSummaries.map((row) => ({ ...row, attendanceRate: `${row.attendanceRate.toFixed(1)}%` }));
   const reportTitle = t(mode === "employees" ? "تقرير حساب دوام الموظفين" : "تقرير ملخص الأقسام");
   const reportOptions = { title: reportTitle, subtitle: `${dateFrom} — ${dateTo}`, columns, rows: reportRows, fileName: `${mode}-attendance-${dateFrom}-${dateTo}`, landscape: true, summary: [{ label: t("عدد السجلات"), value: reportRows.length }] };
   const departmentOptions = departments.filter((item) => branch === ALL || item.branchId === branch).map((item) => ({ value: item.id, label: item.name }));
@@ -485,7 +510,7 @@ export default function HRAttendanceCalculate() {
         throw new Error(t("تاريخ البداية يجب أن يسبق تاريخ النهاية"));
       }
       if (!rangeActions.includes(attendanceAction) && !actionDate) throw new Error(t("حدد التاريخ"));
-      // سجلات الحضور: لا يسجّل المسؤول حضوره ولا يعدّله ولا يحذفه بنفسه (قاعدة البيانات ترفضه أيضًا)
+      // HR-34: من يدير الحضور يسجّل حضوره ويعدّله ويحذفه بنفسه (ownAllowed)؛ قبل تطبيق HR-34 تتخطاه موانع الخادم
       const { own: ownTargets, others: attendanceTargets } = splitOwnEmployees(actionEmployees, ownAllowed);
       const attendanceAffecting = attendanceAction === "punch" || attendanceAction === "bulk" || attendanceAction === "clear-punches" || attendanceAction === "delete-bulk";
       if (attendanceAffecting && !attendanceTargets.length) throw new Error(t(OWN_ATTENDANCE_NOTE));
@@ -634,9 +659,13 @@ export default function HRAttendanceCalculate() {
             const { count, error: countError } = await supabase.from("attendance").select("id", { count: "exact", head: true }).in("emp_id", ids).in("date", group.dates).in("status", CLEARABLE_ATTENDANCE_STATUSES).or(PROTECTED_ATTENDANCE_FILTER);
             if (countError) throw countError;
             verifiedCount += count ?? 0;
-            const { data, error: saveError } = await supabase.from("attendance").update({ check_in: null, check_out: null, status: "غائب", notes: actionReason || "حذف الدخول والخروج من حساب الدوام", updated_at: updatedAt }).in("emp_id", ids).in("date", group.dates).in("status", CLEARABLE_ATTENDANCE_STATUSES).eq("location_verified", false).is("check_in_latitude", null).is("check_out_latitude", null).or(`entry_source.is.null,entry_source.neq.${VERIFIED_ATTENDANCE_SOURCE}`).select("id");
-            if (saveError) throw saveError;
-            updated += data?.length ?? 0;
+            // HR-34: السجلات المستهدفة بالمعرّف أولًا (شرط or في أمر تعديل مع select يرفضه PostgREST)
+            const targets = await fetchAllRows<{ id: unknown }>((start, end) => supabase.from("attendance").select("id").in("emp_id", ids).in("date", group.dates).in("status", CLEARABLE_ATTENDANCE_STATUSES).eq("location_verified", false).is("check_in_latitude", null).is("check_out_latitude", null).or(`entry_source.is.null,entry_source.neq.${VERIFIED_ATTENDANCE_SOURCE}`).order("id").range(start, end));
+            for (const targetIds of chunkIds(targets.map((target) => String(target.id)))) {
+              const { data, error: saveError } = await supabase.from("attendance").update({ check_in: null, check_out: null, status: "غائب", notes: actionReason || "حذف الدخول والخروج من حساب الدوام", updated_at: updatedAt }).in("id", targetIds).in("status", CLEARABLE_ATTENDANCE_STATUSES).eq("location_verified", false).is("check_in_latitude", null).is("check_out_latitude", null).select("id");
+              if (saveError) throw saveError;
+              updated += data?.length ?? 0;
+            }
           }
         }
         changed = updated > 0;
@@ -688,6 +717,74 @@ export default function HRAttendanceCalculate() {
       setActionMessage(message);
       setActionSaving(false);
       if (changed) await loadData();
+    }
+  };
+  const openRowDialog = (mode: RowDialog["mode"], row: DailyAttendanceDetail) => {
+    setRowDialog({ mode, row });
+    setRowStatus(ROW_EDIT_STATUSES.includes(row.recordStatus.trim()) ? row.recordStatus.trim() : row.recordStatus.trim() || "حاضر");
+    setRowCheckIn(row.recordCheckIn.slice(0, 5));
+    setRowCheckOut(row.recordCheckOut.slice(0, 5));
+    setRowReason("");
+    setRowError("");
+  };
+  const rowStatusOptions = rowDialog && !ROW_EDIT_STATUSES.includes(rowDialog.row.recordStatus.trim()) && rowDialog.row.recordStatus.trim() ? [rowDialog.row.recordStatus.trim(), ...ROW_EDIT_STATUSES] : ROW_EDIT_STATUSES;
+  const rowTimesCleared = ROW_EDIT_NO_TIME_STATUSES.includes(rowStatus);
+  const saveRowDialog = async () => {
+    if (!rowDialog || rowSaving) return;
+    const { mode, row } = rowDialog;
+    const reason = rowReason.trim();
+    if (reason.length < 3) { setRowError(t(mode === "delete" ? "اكتب سبب الحذف" : "اكتب سبب التعديل")); return; }
+    setRowSaving(true);
+    setRowError("");
+    try {
+      if (mode === "delete") {
+        // الحذف عبر دالة تسجّل السبب في سجل العمليات وتسمح بحذف بصمة الجوال الموثّقة
+        const { data, error: deleteError } = await supabase.rpc("hr34_delete_attendance", { p_ids: [row.recordId], p_reason: reason });
+        if (deleteError) {
+          const code = String((deleteError as { code?: string }).code ?? "");
+          setRowError(code === "PGRST202" || code === "42883" ? t("حذف السجل بسبب يتطلب تحديث قاعدة البيانات (HR-34)") : hrRequestErrorText(deleteError, t("تعذر حذف السجل")));
+          return;
+        }
+        if (Number(data ?? 0) > 0) toast.success(`${t("تم حذف سجل الحضور")}: ${row.name} — ${row.date}`);
+        else toast.warning(t("لم يُحذف السجل: غير موجود أو تغيّر؛ حدّث الصفحة"));
+      } else {
+        const status = rowStatus.trim();
+        const checkIn = rowTimesCleared ? "" : rowCheckIn.trim();
+        const checkOut = rowTimesCleared ? "" : rowCheckOut.trim();
+        const timeError = manualAttendanceTimeError(checkIn, checkOut, status === "حاضر");
+        if (timeError) { setRowError(t(timeError)); return; }
+        const futureError = manualAttendanceFutureError(row.date, status);
+        if (futureError) { setRowError(t(futureError)); return; }
+        // الوقت غير المعدَّل يبقى كما خُزّن (بثوانيه إن وُجدت)
+        const nextCheckIn = checkIn && checkIn === row.recordCheckIn.slice(0, 5) ? row.recordCheckIn : checkIn;
+        const nextCheckOut = checkOut && checkOut === row.recordCheckOut.slice(0, 5) ? row.recordCheckOut : checkOut;
+        const statusChanged = status !== row.recordStatus.trim();
+        const checkInChanged = nextCheckIn !== row.recordCheckIn;
+        const checkOutChanged = nextCheckOut !== row.recordCheckOut;
+        if (!statusChanged && !checkInChanged && !checkOutChanged) { setRowError(t("لم يتغير شيء في السجل")); return; }
+        // تُرسل الحقول المعدَّلة فقط (التأخير تحسبه قاعدة البيانات عند تغيّر الحالة أو الدخول)
+        const payload: Record<string, unknown> = {
+          notes: `${row.recordNotes.trim() ? `${row.recordNotes.trim()} — ` : ""}${ROW_EDIT_NOTE_PREFIX}: ${reason}`,
+          updated_at: new Date().toISOString(),
+        };
+        if (statusChanged) payload.status = status;
+        if (checkInChanged) payload.check_in = nextCheckIn || null;
+        if (checkOutChanged) payload.check_out = nextCheckOut || null;
+        // السجل غير الموثّق يصبح تحضيرًا إداريًا؛ بصمة الجوال تبقى بمصدرها وموقعها
+        if (!row.verified) { payload.entry_source = MANUAL_ATTENDANCE_SOURCE; payload.prepared_by = "الإدارة"; }
+        // السجل كما عُرض فقط: إن سجّل الموظف انصرافه أو عدّله مسؤول آخر بعد تحميل الصفحة لا يُكتب فوقه
+        const target = supabase.from("attendance").update(payload).eq("id", row.recordId);
+        const { data, error: updateError } = await (row.recordUpdatedAt ? target.eq("updated_at", row.recordUpdatedAt) : target.is("updated_at", null)).select("id");
+        if (updateError) { setRowError(hrRequestErrorText(updateError, t("تعذر حفظ التعديل"))); return; }
+        if (!data?.length) { setRowError(t("لم يُحفظ التعديل: لا تملك صلاحية إدارة الحضور أو تغيّر السجل؛ حدّث الصفحة")); return; }
+        toast.success(`${t("تم تعديل سجل الحضور")}: ${row.name} — ${row.date}`);
+      }
+      setRowDialog(null);
+      await loadData();
+    } catch (rowSaveError) {
+      setRowError(hrRequestErrorText(rowSaveError, t("تعذر تنفيذ العملية")));
+    } finally {
+      setRowSaving(false);
     }
   };
   const selectedEmployeesForDetail = employeeSummaries.filter((employee) => selectedEmployeeIds.includes(employee.id));
@@ -755,6 +852,8 @@ export default function HRAttendanceCalculate() {
   return <Layout><main dir={direction} className="space-y-4">
     <style>{`
       .attendance-print-only { display: none; }
+      /* HR-34: عمود الإجراء على الشاشة لا يكسر أوقات الجدول إلى سطرين (يُمرَّر أفقيًا عند الحاجة)؛ الطباعة كما هي */
+      @media screen { .attendance-detail-table td { white-space: nowrap; } .attendance-detail-table td.attendance-notes-cell { white-space: normal; } }
       @media print {
         @page { size: A3 landscape; margin: 8mm; }
         body * { visibility: hidden !important; }
@@ -843,7 +942,7 @@ export default function HRAttendanceCalculate() {
           {attendanceAction !== "delete-bulk" && <label className="space-y-1 text-xs font-medium text-slate-600"><span className="block">{t("السبب / الملاحظات")}</span><Input value={actionReason} onChange={(event) => setActionReason(event.target.value)} /></label>}
         </div>
         <p className="mt-3 text-xs text-slate-600">{rangeActions.includes(attendanceAction) ? `${t("سيتم التطبيق على الموظفين المحددين خلال الفترة")}: ${actionDateFrom} — ${actionDateTo}` : `${t("سيتم التطبيق على الموظفين المحددين")}: ${formatNumber(actionEmployees.length)}`}</p>
-        {(attendanceAction === "clear-punches" || attendanceAction === "delete-bulk") && <p className="mt-2 text-xs font-semibold text-red-700">{attendanceAction === "delete-bulk" ? t("سيتم حذف سجلات التحضير الإداري فقط ولن تُحذف بصمات الموظفين الجغرافية") : t("سيتم مسح وقت الدخول والخروج من سجلات الحضور (حاضر/متأخر) في أيام عمل كل موظف حسب جدول دوامه فقط، وتتحول حالة اليوم إلى غائب فيُخصم من الراتب؛ لا تُمس أيام الراحة ولا العطل الرسمية ولا الإجازات المعتمدة ولا سجلات الإجازة والمأمورية والعمل عن بعد، ولا بصمات الموظفين الموثّقة من البوابة")}</p>}
+        {(attendanceAction === "clear-punches" || attendanceAction === "delete-bulk") && <p className="mt-2 text-xs font-semibold text-red-700">{attendanceAction === "delete-bulk" ? t("سيتم حذف سجلات التحضير الإداري فقط ولن تُحذف بصمات الموظفين الجغرافية؛ أي سجل آخر يُحذف من جدول الأيام بزر «حذف» مع كتابة السبب") : t("سيتم مسح وقت الدخول والخروج من سجلات الحضور (حاضر/متأخر) في أيام عمل كل موظف حسب جدول دوامه فقط، وتتحول حالة اليوم إلى غائب فيُخصم من الراتب؛ لا تُمس أيام الراحة ولا العطل الرسمية ولا الإجازات المعتمدة ولا سجلات الإجازة والمأمورية والعمل عن بعد، ولا بصمات الموظفين الموثّقة من البوابة")}</p>}
         {(attendanceAction === "punch" || attendanceAction === "bulk") && <p className="mt-2 text-xs text-slate-600">{t(attendanceAction === "bulk" ? "تُحضَّر أيام عمل كل موظف حسب جدول دوامه فقط (تُستثنى أيام راحته والعطل الرسمية وإجازاته المعتمدة؛ اليوم الواحد يُقبل كما هو)، وتُضاف الأيام غير المسجلة فقط: لا يُعدَّل أي سجل موجود ولا تُستبدل بصمات الموظفين الموثّقة من بوابة الموظف" : "لن تُستبدل بصمات الموظفين الموثّقة من بوابة الموظف؛ يُحدَّث السجل الموجود عند اختيار موظف واحد فقط، ولعدة موظفين تُضاف السجلات غير المسجلة فقط. وقت انصراف قبل وقت الحضور يُعد وردية ليلية")}</p>}
         {attendanceAction === "overtime" && <p className="mt-2 text-xs font-medium text-slate-700">{t("عدد الساعات هو مجموع ساعات الفترة كلها (نفس التاريخ في «من» و«إلى» = يوم واحد). الفترة داخل شهر واحد وتدخل راتب ذلك الشهر مباشرة، ولا يُحسب يوم مرتين")}</p>}
         {attendanceAction === "overtime" && <p className="mt-2 text-xs text-slate-600">{t("المبلغ = الساعات × الراتب الأساسي ÷ 30 ÷ ساعات العمل اليومية × 1.5 (إعداد الشركة كما في سمارت)؛ ساعات العمل اليومية من جدول دوام الموظف، وإلا من ملفه. يُتخطى من لم يُسجَّل راتبه الأساسي ومن لديه ساعات إضافية مسجلة في أيام الفترة")}</p>}
@@ -900,7 +999,7 @@ export default function HRAttendanceCalculate() {
             {[{ label: t("الرقم الوظيفي"), value: employee.empId }, { label: t("الإدارة"), value: employee.department || "—" }, { label: t("القسم"), value: employee.section || "—" }, { label: t("الفرع"), value: employee.branch || "—" }, { label: t("مكان العمل"), value: employee.workLocation || "—" }, { label: t("جدول العمل"), value: employee.workSchedule || "—", hint: scheduleHint(employee) }, { label: t("من تاريخ"), value: dateFrom }, { label: t("إلى تاريخ"), value: dateTo }].map((item) => <div key={item.label} className="bg-white px-4 py-3"><span className="block text-xs text-slate-500">{item.label}</span><strong className="mt-1 block text-sm text-slate-800">{item.value}</strong>{item.hint && <span className="mt-0.5 block text-[11px] text-slate-500">{item.hint}</span>}</div>)}
           </div>
           <div className="attendance-no-print flex flex-wrap gap-4 border-b px-5 py-3 text-xs"><span className="text-emerald-700">● {t("حاضر")}</span><span className="text-amber-600">● {t("متأخر")}</span><span className="text-red-600">● {t("غائب")}</span><span className="text-sky-600">● {t("إجازة")}</span><span className="text-slate-500">● {t("لا يوجد تسجيل")}</span></div>
-          <div className="overflow-x-auto"><table className="attendance-detail-table min-w-full text-xs"><thead className="bg-[#075f94] text-white"><tr><th className="px-3 py-3">{t("التاريخ")}</th><th className="px-3 py-3">{t("الحالة")}</th><th className="px-3 py-3">{t("دخول")}</th><th className="px-3 py-3">{t("خروج")}</th><th className="px-3 py-3">{t("ساعات الحضور")}</th><th className="px-3 py-3">{t("الساعات المستحقة")}</th><th className="px-3 py-3">{t("ساعات التأخير")}</th><th className="px-3 py-3">{t("خروج مبكر")}</th><th className="px-3 py-3">{t("ساعات الاستئذان")}</th><th className="px-3 py-3">{t("ساعات النقص")}</th><th className="px-3 py-3">{t("الساعات الإضافية")}</th>{showNotes && <th className="px-3 py-3">{t("ملاحظات")}</th>}</tr></thead><tbody>{rows.map((row) => <tr key={row.rowId} className="border-b odd:bg-white even:bg-slate-50"><td className="whitespace-nowrap px-3 py-2 text-center">{row.date}</td><td className="px-3 py-2 text-center"><span className={`rounded px-2 py-1 font-semibold ${row.category === "present" ? "bg-emerald-50 text-emerald-700" : row.category === "late" ? "bg-amber-50 text-amber-700" : row.category === "leave" ? "bg-sky-50 text-sky-700" : row.category === "absent" ? "bg-red-50 text-red-700" : row.category === "holiday" ? "bg-violet-50 text-violet-700" : "bg-slate-100 text-slate-500"}`}>{row.statusLabel}</span></td><td className="px-3 py-2 text-center text-emerald-700">{row.checkIn}</td><td className="px-3 py-2 text-center text-red-600">{row.checkOut}</td><td className="px-3 py-2 text-center font-semibold">{row.worked}</td><td className="px-3 py-2 text-center">{row.required}</td><td className="px-3 py-2 text-center text-amber-700">{row.late}</td><td className="px-3 py-2 text-center text-orange-700">{row.earlyLeave}</td><td className="px-3 py-2 text-center text-cyan-700">{row.permission}</td><td className="px-3 py-2 text-center text-red-700">{row.deficit}</td><td className="px-3 py-2 text-center text-blue-700">{row.overtime}</td>{showNotes && <td className="max-w-40 px-3 py-2">{row.notes || "—"}</td>}</tr>)}</tbody></table></div>
+          <div className="overflow-x-auto"><table className="attendance-detail-table min-w-full text-xs"><thead className="bg-[#075f94] text-white"><tr><th className="px-3 py-3">{t("التاريخ")}</th><th className="px-3 py-3">{t("الحالة")}</th><th className="px-3 py-3">{t("دخول")}</th><th className="px-3 py-3">{t("خروج")}</th><th className="px-3 py-3">{t("ساعات الحضور")}</th><th className="px-3 py-3">{t("الساعات المستحقة")}</th><th className="px-3 py-3">{t("ساعات التأخير")}</th><th className="px-3 py-3">{t("خروج مبكر")}</th><th className="px-3 py-3">{t("ساعات الاستئذان")}</th><th className="px-3 py-3">{t("ساعات النقص")}</th><th className="px-3 py-3">{t("الساعات الإضافية")}</th>{showNotes && <th className="px-3 py-3">{t("ملاحظات")}</th>}{canManageAttendance && <th className="attendance-no-print px-3 py-3">{t("إجراء")}</th>}</tr></thead><tbody>{rows.map((row) => <tr key={row.rowId} className="border-b odd:bg-white even:bg-slate-50"><td className="whitespace-nowrap px-3 py-2 text-center">{row.date}</td><td className="px-3 py-2 text-center"><span className={`rounded px-2 py-1 font-semibold ${row.category === "present" ? "bg-emerald-50 text-emerald-700" : row.category === "late" ? "bg-amber-50 text-amber-700" : row.category === "leave" ? "bg-sky-50 text-sky-700" : row.category === "absent" ? "bg-red-50 text-red-700" : row.category === "holiday" ? "bg-violet-50 text-violet-700" : "bg-slate-100 text-slate-500"}`}>{row.statusLabel}</span>{row.verified && <span className="attendance-no-print mx-auto mt-1 block w-fit whitespace-nowrap rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700" title={t("سجل موثّق من بوابة الموظف بالموقع الجغرافي؛ يُعدَّل ويُحذف بسبب مكتوب")}>{t("بصمة الجوال")}</span>}</td><td className="px-3 py-2 text-center text-emerald-700">{row.checkIn}</td><td className="px-3 py-2 text-center text-red-600">{row.checkOut}</td><td className="px-3 py-2 text-center font-semibold">{row.worked}</td><td className="px-3 py-2 text-center">{row.required}</td><td className="px-3 py-2 text-center text-amber-700">{row.late}</td><td className="px-3 py-2 text-center text-orange-700">{row.earlyLeave}</td><td className="px-3 py-2 text-center text-cyan-700">{row.permission}</td><td className="px-3 py-2 text-center text-red-700">{row.deficit}</td><td className="px-3 py-2 text-center text-blue-700">{row.overtime}</td>{showNotes && <td className="attendance-notes-cell max-w-40 px-3 py-2">{row.notes || "—"}</td>}{canManageAttendance && <td className="attendance-no-print whitespace-nowrap px-2 py-2 text-center">{row.hasRecord && row.recordId ? <div className="flex justify-center gap-1"><Button type="button" variant="ghost" size="icon" className="h-7 w-7 text-sky-700" onClick={() => openRowDialog("edit", row)} title={t("تعديل")} aria-label={`${t("تعديل")} ${row.date}`}><Pencil className="h-3.5 w-3.5" /></Button><Button type="button" variant="ghost" size="icon" className="h-7 w-7 text-red-600" onClick={() => openRowDialog("delete", row)} title={t("حذف")} aria-label={`${t("حذف")} ${row.date}`}><Trash2 className="h-3.5 w-3.5" /></Button></div> : <span className="text-slate-300">—</span>}</td>}</tr>)}</tbody></table></div>
           <div className="grid gap-px bg-slate-200 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">{[{ label: t("إجمالي ساعات الحضور"), value: formatDuration(sumSeconds("workedSeconds")) }, { label: t("إجمالي الساعات المستحقة"), value: formatDuration(sumSeconds("requiredSeconds")) }, { label: t("إجمالي ساعات التأخير"), value: formatDuration(sumSeconds("lateSeconds")) }, { label: t("إجمالي الخروج المبكر"), value: formatDuration(sumSeconds("earlyLeaveSeconds")) }, { label: t("إجمالي ساعات الاستئذان"), value: formatDuration(sumSeconds("permissionSeconds")) }, { label: t("إجمالي ساعات النقص"), value: formatDuration(sumSeconds("deficitSeconds")) }, { label: t("إجمالي الساعات الإضافية"), value: formatDuration(sumSeconds("overtimeSeconds")) }, { label: t("أيام الحضور"), value: formatNumber(presentDays) }, { label: t("أيام الغياب"), value: formatNumber(absentDays) }, { label: t("أيام الإجازات"), value: formatNumber(leaveDays) }, { label: t("أيام الفترة"), value: formatNumber(employeeDays.length) }, { label: t("نسبة الحضور"), value: `${formatNumber(employee.attendanceRate, { maximumFractionDigits: 1 })}%` }].map((item) => <div key={item.label} className="bg-white px-3 py-3 text-center"><span className="block text-xs text-slate-500">{item.label}</span><strong className="mt-1 block text-sm text-[#075f94]">{item.value}</strong></div>)}</div>
           <div className="attendance-print-only px-5 py-3 text-end text-[10px] text-slate-400">{t("تاريخ إصدار التقرير")}: {new Date().toLocaleDateString(locale === "ar" ? "ar-SA-u-ca-gregory-nu-latn" : "en-GB")}</div>
         </article>;
@@ -932,5 +1031,28 @@ export default function HRAttendanceCalculate() {
       <div className="overflow-x-auto"><table className="min-w-full text-xs"><thead className="bg-[#075f94] text-white"><tr>{columns.map((column) => <th key={column.key} className="whitespace-nowrap px-3 py-3 text-center font-semibold">{column.label}</th>)}</tr></thead><tbody>{loading ? <tr><td colSpan={columns.length} className="py-16 text-center text-slate-400">{t("جاري التحميل...")}</td></tr> : !pagedRows.length ? <tr><td colSpan={columns.length} className="py-16 text-center text-slate-400">{t("لا توجد بيانات")}</td></tr> : mode === "employees" ? (pagedRows as EmployeeSummary[]).map((row) => <tr key={row.id} className="border-b hover:bg-slate-50"><td className="px-3 py-3 text-center">{row.empId}</td><td className="px-3 py-3 font-semibold">{row.name}</td><td className="px-3 py-3">{row.department || "—"}</td><td className="px-3 py-3">{row.section || "—"}</td><td className="px-3 py-3">{row.jobTitle || "—"}</td><td className="px-3 py-3">{row.branch || "—"}</td><td className="px-3 py-3">{row.workSchedule || "—"}</td><td className="px-3 py-3">{row.workLocation || "—"}</td><td className="px-3 py-3 text-center text-emerald-700">{formatNumber(row.present)}</td><td className="px-3 py-3 text-center text-red-600">{formatNumber(row.absent)}</td><td className="px-3 py-3 text-center text-amber-600">{formatNumber(row.late)}</td><td className="px-3 py-3 text-center text-sky-600">{formatNumber(row.leave)}</td><td className="px-3 py-3 text-center font-bold">{formatNumber(row.attendanceRate, { maximumFractionDigits: 1 })}%</td></tr>) : (pagedRows as DepartmentSummary[]).map((row) => <tr key={row.id} className="border-b hover:bg-slate-50"><td className="px-3 py-3 font-semibold">{row.department}</td><td className="px-3 py-3 text-center">{formatNumber(row.employees)}</td><td className="px-3 py-3 text-center text-emerald-700">{formatNumber(row.present)}</td><td className="px-3 py-3 text-center text-red-600">{formatNumber(row.absent)}</td><td className="px-3 py-3 text-center text-amber-600">{formatNumber(row.late)}</td><td className="px-3 py-3 text-center text-sky-600">{formatNumber(row.leave)}</td><td className="px-3 py-3 text-center font-bold">{formatNumber(row.attendanceRate, { maximumFractionDigits: 1 })}%</td></tr>)}</tbody></table></div>
       <footer className="flex items-center justify-between border-t px-4 py-3 text-xs text-slate-500"><span>{formatNumber(allRows.length)} {t("من السجلات")}</span><div className="flex items-center gap-2"><Button variant="outline" size="sm" disabled={safePage <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>{t("السابق")}</Button><span>{formatNumber(safePage)} / {formatNumber(totalPages)}</span><Button variant="outline" size="sm" disabled={safePage >= totalPages} onClick={() => setPage((value) => Math.min(totalPages, value + 1))}>{t("التالي")}</Button></div></footer>
     </section>}
+    <Dialog open={Boolean(rowDialog)} onOpenChange={(open) => { if (!open && !rowSaving) setRowDialog(null); }}>
+      <DialogContent dir={direction} className="attendance-no-print max-w-md">
+        {rowDialog && <>
+          <DialogHeader>
+            <DialogTitle>{rowDialog.mode === "delete" ? t("حذف سجل الحضور") : t("تعديل سجل الحضور")}</DialogTitle>
+            <DialogDescription className="text-start"><bdi>{rowDialog.row.name}</bdi> — <bdi dir="ltr">{rowDialog.row.date}</bdi>{rowDialog.row.recordCheckIn && <> — {t("دخول")} <bdi dir="ltr">{rowDialog.row.recordCheckIn.slice(0, 5)}</bdi></>}{rowDialog.row.recordCheckOut && <> — {t("خروج")} <bdi dir="ltr">{rowDialog.row.recordCheckOut.slice(0, 5)}</bdi></>}</DialogDescription>
+          </DialogHeader>
+          {rowDialog.row.verified && <p className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-800">{t("هذا السجل بصمة جوال موثّقة من بوابة الموظف؛ يبقى موقعها الجغرافي كما هو، ويُحفظ سبب التعديل أو الحذف في سجل العمليات")}</p>}
+          {rowDialog.mode === "edit" && <div className="grid gap-3 sm:grid-cols-3">
+            <label className="space-y-1 text-xs font-medium text-slate-600 sm:col-span-3"><span className="block">{t("الحالة")}</span><select value={rowStatus} onChange={(event) => setRowStatus(event.target.value)} className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-800">{rowStatusOptions.map((status) => <option key={status} value={status}>{t(status)}</option>)}</select></label>
+            {!rowTimesCleared && <><label className="space-y-1 text-xs font-medium text-slate-600"><span className="block">{t("وقت الدخول")}</span><Input type="time" value={rowCheckIn} onChange={(event) => setRowCheckIn(event.target.value)} /></label><label className="space-y-1 text-xs font-medium text-slate-600"><span className="block">{t("وقت الخروج")}</span><Input type="time" value={rowCheckOut} onChange={(event) => setRowCheckOut(event.target.value)} /></label></>}
+            {rowTimesCleared && <p className="text-xs text-slate-600 sm:col-span-3">{t("تُمسح أوقات الدخول والخروج مع هذه الحالة")}</p>}
+          </div>}
+          {rowDialog.mode === "delete" && <p className="text-xs font-semibold text-red-700">{t("يُحذف سجل هذا اليوم نهائيًا ويُعاد احتسابه حسب الجدول (قد يظهر «لا يوجد تسجيل» أو غيابًا)")}</p>}
+          <label className="space-y-1 text-xs font-medium text-slate-600"><span className="block">{rowDialog.mode === "delete" ? t("سبب الحذف (إجباري)") : t("سبب التعديل (إجباري)")}</span><Input value={rowReason} maxLength={300} onChange={(event) => setRowReason(event.target.value)} /></label>
+          {rowError && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{rowError}</p>}
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setRowDialog(null)} disabled={rowSaving}>{t("إلغاء")}</Button>
+            <Button type="button" size="sm" onClick={() => void saveRowDialog()} disabled={rowSaving} className={rowDialog.mode === "delete" ? "bg-red-600 text-white hover:bg-red-700" : "bg-[#075f94] text-white hover:bg-[#064f7b]"}>{rowSaving ? t("جاري الحفظ...") : rowDialog.mode === "delete" ? t("حذف السجل") : t("حفظ التعديل")}</Button>
+          </DialogFooter>
+        </>}
+      </DialogContent>
+    </Dialog>
   </main></Layout>;
 }

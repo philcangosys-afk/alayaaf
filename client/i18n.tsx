@@ -6442,6 +6442,41 @@ Object.assign(translations, {
   "تُعدَّل من «إعداد فترات الدوام»، وتُطبَّق على كل موظفي الجدول تلقائيًا.": "Edited in “Work schedule setup” and applied to all of the schedule's employees automatically.",
 });
 
+// HR-34: تعديل سجل الحضور وحذفه من جدول الأيام (ومنه بصمة الجوال بسبب)
+Object.assign(translations, {
+  "بصمة الجوال": "Mobile punch",
+  "سيتم حذف سجلات التحضير الإداري فقط ولن تُحذف بصمات الموظفين الجغرافية؛ أي سجل آخر يُحذف من جدول الأيام بزر «حذف» مع كتابة السبب": "Only management-prepared records will be deleted; employees' location punches are kept. Any other record is deleted from the daily table with the “Delete” button and a reason",
+  "لا يمكن تسجيل وقت الانصراف بدون وقت الحضور": "A check-out time cannot be recorded without a check-in time",
+  "وقت الانصراف لا يمكن أن يساوي وقت الحضور": "The check-out time cannot equal the check-in time",
+  "وقت الانصراف قبل وقت الحضور: يُقبل لوردية ليلية لا تتجاوز 16 ساعة فقط؛ راجع الوقتين": "Check-out is before check-in: accepted only for a night shift of up to 16 hours; review both times",
+  "لا يمكن التحضير لتاريخ بعد اليوم إلا بحالة إجازة": "Attendance cannot be recorded for a date after today except with leave status",
+  "اكتب سبب التعديل": "Enter the reason for the change",
+  "تعديل سجل الحضور": "Edit attendance record",
+  "حذف سجل الحضور": "Delete attendance record",
+  "تعذر حذف السجل": "Could not delete the record",
+  "تم تعديل سجل الحضور": "Attendance record updated",
+  "تم حذف سجل الحضور": "Attendance record deleted",
+  "تُمسح أوقات الدخول والخروج مع هذه الحالة": "Check-in and check-out times are cleared with this status",
+  "حذف السجل بسبب يتطلب تحديث قاعدة البيانات (HR-34)": "Deleting a record with a reason requires the database update (HR-34)",
+  "حذف السجل": "Delete record",
+  "سبب التعديل (إجباري)": "Reason for the change (required)",
+  "سبب الحذف (إجباري)": "Reason for deletion (required)",
+  "سجل موثّق من بوابة الموظف بالموقع الجغرافي؛ يُعدَّل ويُحذف بسبب مكتوب": "Verified by location from the employee portal; edited or deleted with a written reason",
+  "لم يتغير شيء في السجل": "Nothing in the record has changed",
+  "لم يُحذف السجل: غير موجود أو تغيّر؛ حدّث الصفحة": "The record was not deleted: it no longer exists or has changed. Refresh the page",
+  "لم يُحفظ التعديل: لا تملك صلاحية إدارة الحضور أو تغيّر السجل؛ حدّث الصفحة": "The change was not saved: you lack attendance management permission or the record has changed. Refresh the page",
+  "هذا السجل بصمة جوال موثّقة من بوابة الموظف؛ يبقى موقعها الجغرافي كما هو، ويُحفظ سبب التعديل أو الحذف في سجل العمليات": "This record is a verified mobile punch from the employee portal. Its location stays as it is, and the reason for the change or deletion is saved in the activity log",
+  "يُحذف سجل هذا اليوم نهائيًا ويُعاد احتسابه حسب الجدول (قد يظهر «لا يوجد تسجيل» أو غيابًا)": "This day's record is deleted permanently and the day is recalculated from the schedule (it may show “No record” or an absence)",
+  "سجل فيه بصمة موثّقة من بوابة الموظف؛ لا يتغير موظفه أو تاريخه أو مصدره أو موقعه الجغرافي (تُعدَّل الحالة والأوقات من «حساب الدوام» مع كتابة السبب)": "This record holds a verified punch from the employee portal; its employee, date, source and location cannot change (edit the status and times from “Attendance calculation” with a reason)",
+  "سجل فيه بصمة موثّقة من بوابة الموظف؛ يُحذف من «حساب الدوام» مع كتابة السبب": "This record holds a verified punch from the employee portal; delete it from “Attendance calculation” with a reason",
+  "اكتب سبب الحذف (3 أحرف على الأقل)": "Enter the reason for deletion (at least 3 characters)",
+  "عدد السجلات المحددة للحذف كبير؛ احذف 500 سجل أو أقل في المرة الواحدة": "Too many records selected for deletion; delete 500 records or fewer at a time",
+  "اكتب سبب التعديل في الملاحظات": "Enter the reason for the change in the notes",
+  "إضافة دخول وخروج من حساب الدوام": "Check-in and check-out added from attendance calculation",
+  "تحضير متعدد من حساب الدوام": "Bulk preparation from attendance calculation",
+  "حذف الدخول والخروج من حساب الدوام": "Check-in and check-out removed from attendance calculation",
+});
+
 export function useI18n() {
   const value = useContext(I18nContext);
   if (!value) throw new Error("useI18n must be used inside I18nProvider");
