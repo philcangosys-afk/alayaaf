@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import AiDraftBanner from "@/components/ai/AiDraftBanner";
+import type { SalesInvoiceAiDraft } from "@/lib/aiAgent";
 import Layout from "@/components/Layout";
 import { salesFeatures } from "./Sales";
 import {
@@ -574,6 +577,24 @@ export default function SalesInvoices() {
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const { permissions } = useRolePermissions();
   const canViewIssuer = checkPerm(permissions, "audit.creator_columns");
+  // AI-01: مسودة من المساعد الذكي تفتح نموذج الإنشاء معبّأً؛ الحفظ والإرسال للهيئة يبقيان بيد المستخدم
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [aiDraft, setAiDraft] = useState<SalesInvoiceAiDraft | null>(null);
+  useEffect(() => {
+    const draft = (location.state as { aiDraft?: SalesInvoiceAiDraft } | null)?.aiDraft;
+    if (!draft || draft.kind !== "sales_invoice" || !Array.isArray(draft.lines)) return;
+    setAiDraft(draft);
+    setView("create");
+    // لا تُعاد المسودة عند تحديث الصفحة
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location.state, location.pathname, navigate]);
+  // تُنسى المسودة عند مغادرة نموذج الإنشاء فقط (لا عند أول عرض للصفحة)
+  const previousView = useRef(view);
+  useEffect(() => {
+    if (previousView.current === "create" && view !== "create") setAiDraft(null);
+    previousView.current = view;
+  }, [view]);
 
   useEffect(() => {
     const loadInvoices = async () => {
@@ -1064,9 +1085,11 @@ export default function SalesInvoices() {
         )}
         {view === "create" && (
           <InvoiceForm
+            key={aiDraft ? "ai-draft" : "blank"}
             onBack={() => setView("list")}
             onSaved={handleSaved}
             onPrint={handleDownloadPdf}
+            aiDraft={aiDraft}
           />
         )}
         {view === "details" && selectedInvoice && (
@@ -2458,10 +2481,12 @@ function InvoiceForm({
   onBack,
   onSaved,
   onPrint,
+  aiDraft = null,
 }: {
   onBack: () => void;
   onSaved: (invoice: Invoice) => void;
   onPrint: (invoice: Invoice, targetWindow?: Window | null) => Promise<void>;
+  aiDraft?: SalesInvoiceAiDraft | null;
 }) {
   const { t, direction, formatNumber } = useSalesInvoicesI18n();
   const [items, setItems] = useState([
@@ -2496,6 +2521,8 @@ function InvoiceForm({
   const saveInFlight = useRef(false);
   // معرّف طلب ثابت لهذا النموذج حتى ينجح الحفظ: إعادة الحفظ بعد انقطاع الاتصال لا تنشئ فاتورة ثانية
   const requestIdRef = useRef<string>(crypto.randomUUID());
+  const [defaultsReady, setDefaultsReady] = useState(false);
+  const aiDraftApplied = useRef(false);
 
   useEffect(() => {
     const loadDefaults = async () => {
@@ -2579,10 +2606,36 @@ function InvoiceForm({
       const latestId = data?.[0]?.id ?? "INV-000100";
       const latestNumber = Number(String(latestId).split("-")[1] ?? "100");
       setInvoiceNumber(`INV-${String(latestNumber + 1).padStart(6, "0")}`);
+      setDefaultsReady(true);
     };
 
     void loadDefaults();
   }, []);
+
+  // AI-01: تعبئة النموذج من مسودة المساعد مرة واحدة بعد تحميل العملاء والحسابات (لا حفظ تلقائي)
+  useEffect(() => {
+    if (!aiDraft || !defaultsReady || aiDraftApplied.current) return;
+    aiDraftApplied.current = true;
+    // العميل يُربط فقط إن كان ضمن عملاء النموذج (المسجلين النشطين)؛ غير ذلك يختاره المستخدم أو يضيفه، وبيانات المستند في الشريط
+    const option = aiDraft.customer.id ? customerOptions.find((item) => item.id === aiDraft.customer.id) : undefined;
+    if (option) selectCustomerOption(option);
+    setItems((current) =>
+      aiDraft.lines.length > 0
+        ? aiDraft.lines.map((line, index) => ({
+            id: index + 1,
+            description: String(line.description ?? ""),
+            accountCode: String(line.accountCode || current[0]?.accountCode || "411"),
+            quantity: Number(line.quantity) > 0 ? Number(line.quantity) : 1,
+            unitPrice: Number(line.unitPrice) || 0,
+            discount: Number(line.discount) || 0,
+            taxPercent: SAUDI_STANDARD_VAT_RATE,
+          }))
+        : current,
+    );
+    if (aiDraft.dueDate && aiDraft.dueDate >= riyadhDateString()) setDueDate(aiDraft.dueDate);
+    if (aiDraft.notes) setNotes(aiDraft.notes);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiDraft, defaultsReady, customerOptions]);
 
   const selectCustomerOption = (option: CustomerOption) => {
     setCustomerId(option.id);
@@ -2992,6 +3045,7 @@ function InvoiceForm({
       </div>
 
       <div className="p-4 space-y-6">
+        {aiDraft && <AiDraftBanner draft={aiDraft} partyLinked={!defaultsReady || Boolean(customerId)} />}
         <div className="rounded-2xl bg-white border border-border/50 shadow-sm overflow-hidden animate-fade-in-up">
           <div className="p-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="rounded-xl border border-border/60 bg-muted/20 p-4 space-y-3">

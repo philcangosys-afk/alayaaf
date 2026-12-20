@@ -63,7 +63,12 @@ const MODULE_TREE: ModuleNode[] = [
   { key: "module.users", label: "المستخدمون والصلاحيات", children: [
     { key: "users.list", label: "المستخدمون" }, { key: "users.roles", label: "الأدوار والصلاحيات" }, { key: "users.audit", label: "سجل النشاط" },
   ] },
-  { key: "module.ai", label: "الذكاء الاصطناعي", children: [{ key: "ai.assistant", label: "المساعد الذكي" }] },
+  // AI-01: المساعد الذكي — قراءة = أسئلة فقط، إدارة = أسئلة وتجهيز مسودات الفواتير (الحفظ دائمًا بيد المستخدم)
+  { key: "module.ai", label: "الذكاء الاصطناعي", children: [
+    { key: "ai.assistant", label: "المساعد الذكي" }, { key: "ai.sales", label: "المبيعات والعملاء عبر المساعد" },
+    { key: "ai.purchases", label: "المشتريات والموردون والمصروفات عبر المساعد" }, { key: "ai.accounting", label: "المحاسبة والضريبة عبر المساعد" },
+    { key: "ai.hr", label: "الموارد البشرية عبر المساعد" },
+  ] },
   { key: "module.settings", label: "الإعدادات", children: [
     { key: "settings.company", label: "إعدادات الشركة" }, { key: "settings.system", label: "إعدادات النظام" }, { key: "settings.integrations", label: "التكاملات" },
   ] },
@@ -342,6 +347,11 @@ export default function HRPermissionsAddRole() {
                         </button>
                         <AccessSelector value={moduleLevel} onChange={(level) => setAccessLevel(module, module.key, level, true)} />
                       </div>
+                      {expanded && module.key === "module.ai" && (
+                        <div className="border-t border-violet-100 bg-violet-50/60 px-4 py-2 text-xs text-violet-900">
+                          {t("في المساعد الذكي: «قراءة فقط» = يجيب عن الأسئلة من البيانات، و«إدارة كاملة» = يجيب ويجهّز مسودات الفواتير لتراجعها وتحفظها بنفسك. المساعد لا يرى إلا ما تسمح به صلاحيات الدور في الأقسام نفسها.")}
+                        </div>
+                      )}
                       {expanded && (
                         <div className="grid grid-cols-1 gap-3 border-t border-emerald-100 bg-gray-50/60 p-4 lg:grid-cols-2">
                           {module.children.map((child) => (

@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { selectAllRows } from "@/lib/ledgerData";
 import { useI18n } from "@/i18n";
 import { PENDING_STATUSES } from "@/lib/hrStatus";
+import AiAgentPanel from "@/components/ai/AiAgentPanel";
 import {
   TrendingUp,
   TrendingDown,
@@ -75,6 +76,8 @@ export default function Dashboard() {
   const canViewSales = checkPerm(livePerms, "sales.invoices", "sales.invoices.view", "module.sales");
   const canViewPurchases = checkPerm(livePerms, "purchases.invoices", "purchases.invoices.view", "module.purchases");
   const canViewCustomers = checkPerm(livePerms, "crm.customers", "crm.customers.view", "module.crm");
+  // AI-01: المساعد الذكي لمن يملك صلاحيته (والدالة تتحقق من نطاقه في الخادم)
+  const canUseAi = checkPerm(livePerms, "ai.assistant", "module.ai");
 
   const [kpis, setKpis] = useState<KpiData>({ totalSales: 0, totalPurchases: 0, invoiceCount: 0, activeCustomers: 0 });
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
@@ -217,6 +220,8 @@ export default function Dashboard() {
           </div>
         </div>
       </section>
+
+      {canUseAi && <AiAgentPanel />}
 
       {/* ── KPIs Grid ── */}
       <section className="mb-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4 stagger-children">

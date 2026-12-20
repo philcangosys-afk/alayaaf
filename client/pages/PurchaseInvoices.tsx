@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import AiDraftBanner from "@/components/ai/AiDraftBanner";
+import type { PurchaseInvoiceAiDraft } from "@/lib/aiAgent";
 import Layout from "@/components/Layout";
 import { purchasesFeatures } from "./Purchases";
 import {
@@ -220,11 +223,35 @@ export default function PurchaseInvoices() {
   const [invoices, setInvoices] = useState<PurchaseInvoice[]>([]);
   const [selected, setSelected] = useState<PurchaseInvoice | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const { permissions } = useRolePermissions();
+  const { permissions, ready: permissionsReady } = useRolePermissions();
   const canViewIssuer = checkPerm(permissions, "audit.creator_columns");
   // فصل المهام: المشتريات تنشئ الفاتورة، والمحاسبة (إدارة الحسابات) تسدد — نفس فحص القاعدة
   const canCreate = ["purchases.invoices", "module.purchases"].some((key) => canManagePerm(permissions, key));
   const canPay = ["accounting.accounts", "module.accounting"].some((key) => canManagePerm(permissions, key));
+  // AI-01: مسودة من المساعد الذكي تفتح نموذج الإنشاء معبّأً؛ الحفظ بيد المستخدم
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [aiDraft, setAiDraft] = useState<PurchaseInvoiceAiDraft | null>(null);
+  useEffect(() => {
+    const draft = (location.state as { aiDraft?: PurchaseInvoiceAiDraft } | null)?.aiDraft;
+    if (!draft || draft.kind !== "purchase_invoice" || !Array.isArray(draft.lines)) return;
+    // ننتظر تحميل صلاحيات الدور قبل الحكم على صلاحية الإنشاء
+    if (!permissionsReady) return;
+    navigate(location.pathname, { replace: true, state: null });
+    if (!canCreate) {
+      toast({ title: t("لا تملك صلاحية إنشاء فواتير المشتريات"), variant: "destructive" });
+      return;
+    }
+    setAiDraft(draft);
+    setView("create");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state, location.pathname, navigate, canCreate, permissionsReady]);
+  // تُنسى المسودة عند مغادرة نموذج الإنشاء فقط (لا عند أول عرض للصفحة)
+  const previousView = useRef(view);
+  useEffect(() => {
+    if (previousView.current === "create" && view !== "create") setAiDraft(null);
+    previousView.current = view;
+  }, [view]);
 
   useEffect(() => {
     const load = async () => {
@@ -461,6 +488,8 @@ export default function PurchaseInvoices() {
         )}
         {view === "create" && (
           <InvoiceForm
+            key={aiDraft ? "ai-draft" : "blank"}
+            aiDraft={aiDraft}
             onBack={() => setView("list")}
             onSaved={(inv) => {
               setInvoices((prev) => [inv, ...prev]);
@@ -1571,9 +1600,11 @@ function FormFields({
 function InvoiceForm({
   onBack,
   onSaved,
+  aiDraft = null,
 }: {
   onBack: () => void;
   onSaved: (i: PurchaseInvoice) => void;
+  aiDraft?: PurchaseInvoiceAiDraft | null;
 }) {
   const { t, direction } = useI18n();
   const {
@@ -1586,7 +1617,29 @@ function InvoiceForm({
     addItem,
     updateItem,
     removeItem,
-  } = useInvoiceForm();
+  } = useInvoiceForm(
+    // AI-01: قيم البداية من مسودة المساعد (المورد يُختار من القائمة إن كان مسجلًا)
+    aiDraft
+      ? {
+          vendor: aiDraft.vendor.id ? aiDraft.vendor.name : "",
+          vendorId: aiDraft.vendor.id ?? "",
+          date: aiDraft.date && aiDraft.date <= riyadhDateString() ? aiDraft.date : undefined,
+          dueDate: aiDraft.dueDate || undefined,
+          referenceNo: aiDraft.supplierInvoiceNo,
+          notes: aiDraft.notes,
+          items: aiDraft.lines.map((line, index) => ({
+            id: index + 1,
+            description: String(line.description ?? ""),
+            unit: String(line.unit ?? ""),
+            accountCode: String(line.accountCode || "511"),
+            quantity: Number(line.quantity) > 0 ? Number(line.quantity) : 1,
+            unitPrice: Number(line.unitPrice) || 0,
+            discount: Number(line.discount) || 0,
+            taxPercent: Number(line.taxPercent) === 0 ? 0 : SAUDI_STANDARD_VAT_RATE,
+          })),
+        }
+      : undefined,
+  );
   // المورد غير المقيم بعملة أجنبية: البنود تُدخل بعملته وتُرسل للقاعدة بالريال
   const isForeign = importInfo.nonResident && importInfo.currency !== "SAR";
   // سعر الصرف بست خانات كما يُحفظ في القاعدة، فيطابق التحويل هنا ما تتحقق منه
@@ -1830,6 +1883,8 @@ function InvoiceForm({
           </button>
         </div>
       </div>
+
+      {aiDraft && <AiDraftBanner draft={aiDraft} partyLinked={Boolean(form.vendorId)} />}
 
       {error && (
         <div className="p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm text-right">

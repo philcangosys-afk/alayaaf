@@ -1,15 +1,11 @@
-import PlaceholderModule from "@/components/PlaceholderModule";
-import { Bot } from "lucide-react";
+import Layout from "@/components/Layout";
+import AiAgentPanel from "@/components/ai/AiAgentPanel";
 
+/** صفحة المساعد الذكي (AI-01): المحادثة نفسها التي في الرئيسية بمساحة أكبر */
 export default function AIAssistant() {
-  const features = [{ label: "المساعد الذكي", href: "/ai/assistant" }];
-
   return (
-    <PlaceholderModule
-      title="الذكاء الاصطناعي"
-      description="أدوات ذكية لمساعدتك في التحليل والتقارير وأتمتة المهام"
-      icon={Bot}
-      features={features}
-    />
+    <Layout subMenu={null}>
+      <AiAgentPanel variant="page" />
+    </Layout>
   );
 }
