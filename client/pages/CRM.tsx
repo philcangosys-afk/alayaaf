@@ -3,13 +3,15 @@ import Layout from "@/components/Layout";
 import CrmReports from "@/components/crm/CrmReports";
 import { Plus, Search, RotateCcw, Eye, Pencil, Trash2, Save, X } from "lucide-react";
 import { useLocation } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { selectAllRows } from "@/lib/ledgerData";
 import { normalizePartyName, partyErrorText } from "@/lib/partyErrors";
 import { toast } from "@/hooks/use-toast";
 import { useI18n } from "@/i18n";
-import { checkPerm } from "@/lib/authSession";
+import { canManagePerm, checkPerm } from "@/lib/authSession";
+import { DataImportButton } from "@/components/DataImportDialog";
+import { partiesImportSpec } from "@/lib/imports/parties";
 import { useRolePermissions } from "@/hooks/useRolePermissions";
 
 type PartyRow = {
@@ -347,6 +349,15 @@ export default function CRM() {
   const [typeFilter, setTypeFilter] = useState("");
   const [cityFilter, setCityFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  // IMP-01: يُعاد تحميل القائمتين بعد الاستيراد من إكسل
+  const [reloadKey, setReloadKey] = useState(0);
+  // الاستيراد لمن يملك الإضافة (نفس مفاتيح سياسة الإدراج في القاعدة، وهي تتحقق عند الحفظ أيضًا)
+  const canImport = isVendors
+    ? canManagePerm(permissions, "crm.vendors") || canManagePerm(permissions, "crm.vendors.add")
+    : canManagePerm(permissions, "crm.customers") || canManagePerm(permissions, "crm.customers.add");
+  // ترجمة الاستيراد من القاموس العام (دالة ثابتة لكل لغة، فلا يُعاد التحقق من الصفوف مع كل عرض للصفحة)
+  const { t: appT } = useI18n();
+  const importSpec = useMemo(() => partiesImportSpec(isVendors ? "vendor" : "customer", appT), [isVendors, appT]);
 
   useEffect(() => {
     const loadTable = async (
@@ -388,7 +399,7 @@ export default function CRM() {
       loadTable("customers", setCustomerRows),
       loadTable("vendors", setVendorRows),
     ]);
-  }, [canViewCreator]);
+  }, [canViewCreator, reloadKey]);
 
   useEffect(() => {
     // عند التنقل بين العملاء والموردين والتقارير يُغلق النموذج وتُصفّر الفلاتر
@@ -864,14 +875,19 @@ export default function CRM() {
             <h1 className="text-2xl font-semibold text-foreground">{title}</h1>
             <p className="mt-2 text-sm text-muted-foreground">{description}</p>
           </div>
-          <button
-            onClick={openCreateForm}
-            disabled={isReports}
-            className="inline-flex items-center gap-2 rounded-lg bg-success px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-success/90 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Plus className="h-4 w-4" />
-            {actionLabel}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {!isReports && canImport && (
+              <DataImportButton key={importSpec.id} spec={importSpec} onDone={() => setReloadKey((key) => key + 1)} />
+            )}
+            <button
+              onClick={openCreateForm}
+              disabled={isReports}
+              className="inline-flex items-center gap-2 rounded-lg bg-success px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-success/90 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Plus className="h-4 w-4" />
+              {actionLabel}
+            </button>
+          </div>
         </div>
 
         {!isReports && isFormOpen ? (

@@ -34,6 +34,7 @@ import { loadOrgEnglishNames } from "@/lib/orgNames";
 import EmployeeDeleteDialog, { type DeletableEmployee } from "@/components/hr/EmployeeDeleteDialog";
 import BulkScheduleDialog from "@/components/hr/BulkScheduleDialog";
 import BulkPaymentMethodDialog from "@/components/hr/BulkPaymentMethodDialog";
+import EmployeesImportButton from "@/components/hr/EmployeesImportButton";
 import BulkSectionDialog from "@/components/hr/BulkSectionDialog";
 import BulkEmploymentTypeDialog from "@/components/hr/BulkEmploymentTypeDialog";
 import { isSaudiNationality } from "@/lib/hrStatus";
@@ -969,12 +970,16 @@ export default function HREmployees({ scope }: { scope?: "basic" } = {}) {
             </h1>
             {basicOnly && <p className="mt-1 text-xs text-gray-500">{t("الموظفون على كفالة الشركة (نوع التوظيف: أساسي)")}</p>}
           </div>
-          <button
-            onClick={() => setMode("create")}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition shadow"
-          >
-            + {t("إضافة موظف جديد")}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* IMP-01: الاستيراد لمن يدير الموظفين (القاعدة تفرض ذلك عند الحفظ أيضًا) */}
+            {canManageEmployees && <EmployeesImportButton onDone={() => setRefreshKey((k) => k + 1)} />}
+            <button
+              onClick={() => setMode("create")}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition shadow"
+            >
+              + {t("إضافة موظف جديد")}
+            </button>
+          </div>
         </div>
 
         {/* ─── Table Card ─────────────────────────────────────────────────── */}
