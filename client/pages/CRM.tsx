@@ -892,7 +892,7 @@ export default function CRM() {
 
         {!isReports && isFormOpen ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-6">
-            <h3 className="text-2xl font-semibold text-slate-900 text-end">
+            <h3 className="text-2xl font-semibold text-slate-900 text-start">
               {t(
                 form.id
                   ? isVendors
@@ -905,31 +905,32 @@ export default function CRM() {
             </h3>
 
             <div className="space-y-5">
-              <div className="rounded-md bg-slate-100 px-4 py-2 text-sm text-slate-700 text-end">
+              <div className="rounded-md bg-slate-100 px-4 py-2 text-sm text-slate-700 text-start">
                 {t("المنشأة والتسجيل الضريبي مطلوب")}
               </div>
 
-              <div className="grid gap-4 md:grid-cols-2 items-center">
+              <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                <label className="text-sm font-medium text-slate-700 text-start">{t("اسم المنشأة *")}</label>
                 <input
                   value={form.name ?? ""}
                   onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
-                  className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
+                  className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
                   placeholder={t(isVendors ? "اسم المورد" : "اسم العميل")}
                 />
-                <label className="text-sm font-medium text-slate-700 text-end">{t("اسم المنشأة *")}</label>
               </div>
               {form.id && (
-                <p className="text-xs text-slate-500 text-end">{t("يُثبَّت الاسم بعد أول فاتورة أو سند لأنه مرتبط بكشف الحساب.")}</p>
+                <p className="text-xs text-slate-500 text-start">{t("يُثبَّت الاسم بعد أول فاتورة أو سند لأنه مرتبط بكشف الحساب.")}</p>
               )}
 
-              <div className="grid gap-4 md:grid-cols-2 items-center">
+              <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                <label className="text-sm font-medium text-slate-700 text-start">{t(isVendors && form.taxRegistrationMode === "non_resident" ? "البلد *" : "البلد")}</label>
                 {isVendors ? (
                   <>
                     <input
                       list="vendor-country-options"
                       value={form.country ?? ""}
                       onChange={(e) => setForm((prev) => ({ ...prev, country: e.target.value }))}
-                      className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
+                      className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
                       placeholder={t(form.taxRegistrationMode === "non_resident" ? "مطلوب للمورد غير المقيم" : "اختياري")}
                     />
                     <datalist id="vendor-country-options">
@@ -942,7 +943,7 @@ export default function CRM() {
                   <select
                     value={form.country ?? ""}
                     onChange={(e) => setForm((prev) => ({ ...prev, country: e.target.value }))}
-                    className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end focus:border-slate-400 focus:outline-none"
+                    className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start focus:border-slate-400 focus:outline-none"
                   >
                     <option value="">{t("اختياري")}</option>
                     <option value="المملكة العربية السعودية">{t("المملكة العربية السعودية")}</option>
@@ -951,12 +952,12 @@ export default function CRM() {
                     <option value="الكويت">{t("الكويت")}</option>
                   </select>
                 )}
-                <label className="text-sm font-medium text-slate-700 text-end">{t(isVendors && form.taxRegistrationMode === "non_resident" ? "البلد *" : "البلد")}</label>
               </div>
 
-              <div className="grid gap-4 md:grid-cols-2 items-start">
-                <div className="space-y-2 text-end">
-                  <label className="flex items-center justify-end gap-2 text-sm text-slate-700">
+              <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-start">
+                <label className="text-sm font-medium text-slate-700 text-start">{t("التسجيل في ضريبة القيمة المضافة *")}</label>
+                <div className="space-y-2 text-start">
+                  <label className="flex items-center justify-start gap-2 text-sm text-slate-700">
                     <input
                       type="radio"
                       checked={form.taxRegistrationMode === "not_registered"}
@@ -964,7 +965,7 @@ export default function CRM() {
                     />
                     {t("غير مسجل في ضريبة القيمة المضافة")}
                   </label>
-                  <label className="flex items-center justify-end gap-2 text-sm text-slate-700">
+                  <label className="flex items-center justify-start gap-2 text-sm text-slate-700">
                     <input
                       type="radio"
                       checked={form.taxRegistrationMode === "registered_sa"}
@@ -973,7 +974,7 @@ export default function CRM() {
                     {t("جهة اتصال مسجلة في ضريبة القيمة المضافة في السعودية")}
                   </label>
                   {isVendors && (
-                    <label className="flex items-center justify-end gap-2 text-sm text-slate-700">
+                    <label className="flex items-center justify-start gap-2 text-sm text-slate-700">
                       <input
                         type="radio"
                         checked={form.taxRegistrationMode === "non_resident"}
@@ -983,20 +984,22 @@ export default function CRM() {
                     </label>
                   )}
                 </div>
-                <label className="text-sm font-medium text-slate-700 text-end">{t("التسجيل في ضريبة القيمة المضافة *")}</label>
               </div>
 
-              <div className="grid gap-4 md:grid-cols-2 items-center">
+              <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                <label className="text-sm font-medium text-slate-700 text-start">{t("رقم التسجيل الضريبي")}</label>
                 <input
                   value={form.taxNumber ?? ""}
                   onChange={(e) => setForm((prev) => ({ ...prev, taxNumber: e.target.value }))}
-                  className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
+                  className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
                   placeholder={t("اختياري")}
                 />
-                <label className="text-sm font-medium text-slate-700 text-end">{t("رقم التسجيل الضريبي")}</label>
               </div>
 
-              <div className="grid gap-4 md:grid-cols-2 items-center">
+              <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                <label className="text-sm font-medium text-slate-700 text-start">
+                  {t("رقم السجل التجاري للعميل")}
+                </label>
                 <input
                   value={form.commercialRegistration ?? ""}
                   onChange={(e) =>
@@ -1007,57 +1010,55 @@ export default function CRM() {
                         .slice(0, 15),
                     }))
                   }
-                  className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
+                  className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
                   placeholder={t("اختياري")}
                 />
-                <label className="text-sm font-medium text-slate-700 text-end">
-                  {t("رقم السجل التجاري للعميل")}
-                </label>
               </div>
 
               <details open className="space-y-3">
-                <summary className="cursor-pointer rounded-md bg-slate-100 px-4 py-2 text-sm text-slate-700 text-end">{t(!isVendors && form.taxRegistrationMode === "registered_sa" ? "العنوان الوطني (مطلوب للعميل المسجل ضريبيًا)" : "العنوان اختياري")}</summary>
+                <summary className="cursor-pointer rounded-md bg-slate-100 px-4 py-2 text-sm text-slate-700 text-start">{t(!isVendors && form.taxRegistrationMode === "registered_sa" ? "العنوان الوطني (مطلوب للعميل المسجل ضريبيًا)" : "العنوان اختياري")}</summary>
                 <div className="space-y-3 pt-2">
-                  <div className="grid gap-4 md:grid-cols-2 items-center">
-                    <input value={form.city ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, city: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end" placeholder={t("اختياري")} />
-                    <label className="text-sm font-medium text-slate-700 text-end">{t("المدينة")}</label>
+                  <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                    <label className="text-sm font-medium text-slate-700 text-start">{t("المدينة")}</label>
+                    <input value={form.city ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, city: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start" placeholder={t("اختياري")} />
                   </div>
-                  <div className="grid gap-4 md:grid-cols-2 items-center">
-                    <input value={form.street ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, street: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end" placeholder={t("اختياري")} />
-                    <label className="text-sm font-medium text-slate-700 text-end">{t("الشارع")}</label>
+                  <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                    <label className="text-sm font-medium text-slate-700 text-start">{t("الشارع")}</label>
+                    <input value={form.street ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, street: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start" placeholder={t("اختياري")} />
                   </div>
-                  <div className="grid gap-4 md:grid-cols-2 items-center">
-                    <input value={form.buildingNumber ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, buildingNumber: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end" placeholder={t("اختياري")} />
-                    <label className="text-sm font-medium text-slate-700 text-end">{t("رقم المبنى")}</label>
+                  <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                    <label className="text-sm font-medium text-slate-700 text-start">{t("رقم المبنى")}</label>
+                    <input value={form.buildingNumber ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, buildingNumber: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start" placeholder={t("اختياري")} />
                   </div>
-                  <div className="grid gap-4 md:grid-cols-2 items-center">
-                    <input value={form.district ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, district: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end" placeholder={t("اختياري")} />
-                    <label className="text-sm font-medium text-slate-700 text-end">{t("الحي")}</label>
+                  <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                    <label className="text-sm font-medium text-slate-700 text-start">{t("الحي")}</label>
+                    <input value={form.district ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, district: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start" placeholder={t("اختياري")} />
                   </div>
-                  <div className="grid gap-4 md:grid-cols-2 items-center">
-                    <input value={form.postalCode ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, postalCode: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end" placeholder={t("اختياري")} />
-                    <label className="text-sm font-medium text-slate-700 text-end">{t("الرمز البريدي")}</label>
+                  <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                    <label className="text-sm font-medium text-slate-700 text-start">{t("الرمز البريدي")}</label>
+                    <input value={form.postalCode ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, postalCode: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start" placeholder={t("اختياري")} />
                   </div>
                 </div>
               </details>
 
               <details open className="space-y-3">
-                <summary className="cursor-pointer rounded-md bg-slate-100 px-4 py-2 text-sm text-slate-700 text-end">{t("بيانات الفوترة اختياري")}</summary>
+                <summary className="cursor-pointer rounded-md bg-slate-100 px-4 py-2 text-sm text-slate-700 text-start">{t("بيانات الفوترة اختياري")}</summary>
                 <div className="space-y-3 pt-2">
-                  <div className="grid gap-4 md:grid-cols-2 items-center">
-                    <input value={form.invoiceRef ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, invoiceRef: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end" placeholder={t("اختياري")} />
-                    <label className="text-sm font-medium text-slate-700 text-end">{t("المعرّف")}</label>
+                  <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                    <label className="text-sm font-medium text-slate-700 text-start">{t("المعرّف")}</label>
+                    <input value={form.invoiceRef ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, invoiceRef: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start" placeholder={t("اختياري")} />
                   </div>
-                  <div className="grid gap-4 md:grid-cols-2 items-center">
-                    <input value={form.invoiceEmail ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, invoiceEmail: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end" placeholder={t("اختياري")} />
-                    <label className="text-sm font-medium text-slate-700 text-end">{t("البريد الإلكتروني")}</label>
+                  <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                    <label className="text-sm font-medium text-slate-700 text-start">{t("البريد الإلكتروني")}</label>
+                    <input value={form.invoiceEmail ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, invoiceEmail: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start" placeholder={t("اختياري")} />
                   </div>
-                  <div className="grid gap-4 md:grid-cols-2 items-center">
-                    <input value={form.invoicePhone ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, invoicePhone: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end" placeholder={t("اختياري")} />
-                    <label className="text-sm font-medium text-slate-700 text-end">{t("الهاتف")}</label>
+                  <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                    <label className="text-sm font-medium text-slate-700 text-start">{t("الهاتف")}</label>
+                    <input value={form.invoicePhone ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, invoicePhone: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start" placeholder={t("اختياري")} />
                   </div>
-                  <div className="grid gap-4 md:grid-cols-2 items-center">
-                    <select value={form.currency ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, currency: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end">
+                  <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                    <label className="text-sm font-medium text-slate-700 text-start">{t("العملة")}</label>
+                    <select value={form.currency ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, currency: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start">
                       <option value="SAR">SAR</option>
                       <option value="USD">USD</option>
                       <option value="EUR">EUR</option>
@@ -1065,52 +1066,51 @@ export default function CRM() {
                         <option key={code} value={code}>{code}</option>
                       ))}
                     </select>
-                    <label className="text-sm font-medium text-slate-700 text-end">{t("العملة")}</label>
                   </div>
-                  <div className="grid gap-4 md:grid-cols-2 items-center">
-                    <select value={form.paymentTerms ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, paymentTerms: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end">
+                  <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)] items-center">
+                    <label className="text-sm font-medium text-slate-700 text-start">{t("شروط الدفع")}</label>
+                    <select value={form.paymentTerms ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, paymentTerms: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start">
                       <option value="">{t("تحديد")}</option>
                       <option value="فوري">{t("فوري")}</option>
                       <option value="15 يوم">{t("15 يوم")}</option>
                       <option value="30 يوم">{t("30 يوم")}</option>
                     </select>
-                    <label className="text-sm font-medium text-slate-700 text-end">{t("شروط الدفع")}</label>
                   </div>
-                  <div className="grid gap-3 md:grid-cols-3 items-center">
-                    <input value={form.licenseNumber ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, licenseNumber: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end" placeholder={t("رقم الترخيص")} />
-                    <select value={form.businessType ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, businessType: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end">
+                  <div className="grid gap-3 md:grid-cols-[220px_minmax(0,1fr)_minmax(0,1fr)] items-center">
+                    <label className="text-sm font-medium text-slate-700 text-start">{t("نوع ورقم ترخيص جهة الاتصال")}</label>
+                    <select value={form.businessType ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, businessType: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start">
                       <option value="">{t("تحديد")}</option>
                       <option value="فرد">{t("فرد")}</option>
                       <option value="شركة">{t("شركة")}</option>
                     </select>
-                    <label className="text-sm font-medium text-slate-700 text-end">{t("نوع ورقم ترخيص جهة الاتصال")}</label>
+                    <input value={form.licenseNumber ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, licenseNumber: e.target.value }))} className="w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start" placeholder={t("رقم الترخيص")} />
                   </div>
                 </div>
               </details>
 
               <div className="grid gap-4 md:grid-cols-3">
                 <div>
-                  <label className="text-sm font-medium text-slate-700 text-end block">{typeLabel}</label>
-                  <select value={form.type} onChange={(e) => setForm((prev) => ({ ...prev, type: e.target.value }))} className="mt-1 w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end">
+                  <label className="text-sm font-medium text-slate-700 text-start block">{typeLabel}</label>
+                  <select value={form.type} onChange={(e) => setForm((prev) => ({ ...prev, type: e.target.value }))} className="mt-1 w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start">
                     {typeOptions.map((option) => (
                       <option key={option} value={option}>{t(option)}</option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="text-sm font-medium text-slate-700 text-end block">{t("الرصيد الافتتاحي")}</label>
-                  <input type="text" value={form.openingBalance || "0"} disabled readOnly className="mt-1 w-full h-11 rounded-md border border-slate-200 bg-slate-50 px-3 text-sm text-end text-slate-500" />
-                  <p className="mt-1 text-[11px] text-slate-500 text-end">{t("الرصيد الافتتاحي لا يُعدَّل من هنا: الأرصدة الافتتاحية للعملاء والموردين تُسجَّل بقيد محاسبي حتى تظهر في الدفاتر وكشوف الحساب.")}</p>
+                  <label className="text-sm font-medium text-slate-700 text-start block">{t("الرصيد الافتتاحي")}</label>
+                  <input type="text" value={form.openingBalance || "0"} disabled readOnly className="mt-1 w-full h-11 rounded-md border border-slate-200 bg-slate-50 px-3 text-sm text-start text-slate-500" />
+                  <p className="mt-1 text-[11px] text-slate-500 text-start">{t("الرصيد الافتتاحي لا يُعدَّل من هنا: الأرصدة الافتتاحية للعملاء والموردين تُسجَّل بقيد محاسبي حتى تظهر في الدفاتر وكشوف الحساب.")}</p>
                 </div>
                 <div>
-                  <label className="text-sm font-medium text-slate-700 text-end block">{t("حد الائتمان (للعلم فقط)")}</label>
-                  <input type="number" min="0" step="0.01" value={form.creditLimit ?? "0"} onChange={(e) => setForm((prev) => ({ ...prev, creditLimit: e.target.value }))} className="mt-1 w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-end" />
-                  <p className="mt-1 text-[11px] text-slate-500 text-end">{t("لا يمنع الفوترة عند تجاوزه.")}</p>
+                  <label className="text-sm font-medium text-slate-700 text-start block">{t("حد الائتمان (للعلم فقط)")}</label>
+                  <input type="number" min="0" step="0.01" value={form.creditLimit ?? "0"} onChange={(e) => setForm((prev) => ({ ...prev, creditLimit: e.target.value }))} className="mt-1 w-full h-11 rounded-md border border-slate-300 bg-white px-3 text-sm text-start" />
+                  <p className="mt-1 text-[11px] text-slate-500 text-start">{t("لا يمنع الفوترة عند تجاوزه.")}</p>
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex items-center justify-start gap-2 pt-2">
               <button
                 onClick={handleSave}
                 disabled={saving}
