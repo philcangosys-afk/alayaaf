@@ -12,6 +12,8 @@ import { useI18n } from "@/i18n";
 import { canManagePerm, checkPerm } from "@/lib/authSession";
 import { DataImportButton } from "@/components/DataImportDialog";
 import { partiesImportSpec } from "@/lib/imports/parties";
+import ExportButtons from "@/components/ExportButtons";
+import { exportPartiesExcel, printPartiesPdf } from "@/lib/exports/parties";
 import { useRolePermissions } from "@/hooks/useRolePermissions";
 
 type PartyRow = {
@@ -435,6 +437,14 @@ export default function CRM() {
       && (!statusFilter || row.status === statusFilter);
   });
   const cityOptions = Array.from(new Set(currentRows.map((row) => row.city.trim()).filter(Boolean))).sort((first, second) => first.localeCompare(second));
+  // EXP-01: التصدير للصفوف الظاهرة (حسب البحث والفلاتر)
+  const filtersActive = Boolean(search.trim() || fromDate || toDate || typeFilter || cityFilter || statusFilter);
+  const exportExcel = () => exportPartiesExcel(isVendors ? "vendor" : "customer", tableData, filtersActive);
+  const exportPdf = () => {
+    if (!printPartiesPdf(isVendors ? "vendor" : "customer", tableData, filtersActive)) {
+      toast({ title: appT("تعذر فتح نافذة الطباعة"), description: appT("اسمح بالنوافذ المنبثقة لهذا الموقع"), variant: "destructive" });
+    }
+  };
   const resetFilters = () => {
     setSearch("");
     setFromDate("");
@@ -876,6 +886,7 @@ export default function CRM() {
             <p className="mt-2 text-sm text-muted-foreground">{description}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {!isReports && <ExportButtons onExcel={exportExcel} onPdf={exportPdf} disabled={tableData.length === 0} bold />}
             {!isReports && canImport && (
               <DataImportButton key={importSpec.id} spec={importSpec} onDone={() => setReloadKey((key) => key + 1)} />
             )}

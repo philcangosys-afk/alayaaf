@@ -45,6 +45,7 @@ import { useI18n } from "@/i18n";
 import { COMPANY_PROFILE } from "@/lib/companyProfile";
 import { checkPerm } from "@/lib/authSession";
 import { useRolePermissions } from "@/hooks/useRolePermissions";
+import { listMyTreasuryAccounts, treasuryErrorText, type UsableTreasury } from "@/lib/treasury";
 
 const statusColors: Record<string, string> = {
   "مدفوعة بالكامل": "bg-green-600 text-white",
@@ -2310,7 +2311,7 @@ function InvoicePayment({
   onBack: () => void;
   onUpdated: (invoice: Invoice) => void;
 }) {
-  const { t, direction, formatNumber } = useSalesInvoicesI18n();
+  const { t, direction, formatNumber, locale } = useSalesInvoicesI18n();
   const remainingValue = parseCurrency(invoice.remaining);
   const fullyPaid = remainingToPay(invoice.remaining) <= 0.005;
   const [amount, setAmount] = useState(remainingValue.toFixed(2));
@@ -2319,9 +2320,46 @@ function InvoicePayment({
   // يمنع تسجيل سند قبض مكرر عند النقر أكثر من مرة أثناء التنفيذ
   const paymentInFlight = useRef(false);
   const [savingPayment, setSavingPayment] = useState(false);
+  // TR-01: حساب الإيداع من الخزائن والبنوك المتاحة للمستخدم. null: قبل تشغيل TR2، فيبقى السداد كما كان (1111 أو 1113 أو 1112)
+  const [depositAccounts, setDepositAccounts] = useState<UsableTreasury[] | null>(null);
+  const [depositLoading, setDepositLoading] = useState(true);
+  // خطأ تحميل القائمة (غير «الدالة غير موجودة»): لا نرجع للتحصيل القديم بصمت، ويتوقف الحفظ حتى تُعاد المحاولة
+  const [depositError, setDepositError] = useState("");
+  const [depositReload, setDepositReload] = useState(0);
+  const [depositCode, setDepositCode] = useState("");
+  const depositKind = paymentMethod === "نقدي" ? "cash" : paymentMethod === "شيك" ? null : "bank";
+  const depositOptions = (depositAccounts ?? []).filter((account) => account.kind === depositKind);
+
+  useEffect(() => {
+    let active = true;
+    setDepositLoading(true);
+    setDepositError("");
+    void listMyTreasuryAccounts({ strict: true })
+      .then((accounts) => {
+        if (!active) return;
+        setDepositAccounts(accounts);
+        setDepositLoading(false);
+      })
+      .catch((loadError) => {
+        if (!active) return;
+        setDepositAccounts(null);
+        setDepositError(String(loadError instanceof Error ? loadError.message : loadError) || "TREASURY_LIST_FAILED");
+        setDepositLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [depositReload]);
+
+  useEffect(() => {
+    if (!depositAccounts || !depositKind) return;
+    if (depositOptions.some((account) => account.code === depositCode)) return;
+    const legacy = depositKind === "cash" ? "1111" : "1113";
+    setDepositCode(depositOptions.find((account) => account.code === legacy)?.code ?? depositOptions[0]?.code ?? "");
+  }, [paymentMethod, depositAccounts]);
 
   const handleSave = async () => {
-    if (paymentInFlight.current || fullyPaid) return;
+    if (paymentInFlight.current || fullyPaid || depositLoading || depositError) return;
     const paymentAmount = Math.round((Math.max(Number(amount) || 0, 0)) * 100) / 100;
     if (paymentAmount <= 0 || paymentAmount > remainingValue) {
       toast({
@@ -2332,17 +2370,30 @@ function InvoicePayment({
       return;
     }
 
+    if (depositAccounts && depositKind && !depositCode) {
+      toast({ title: t("اختر حساب الإيداع"), variant: "destructive" });
+      return;
+    }
+
     paymentInFlight.current = true;
     setSavingPayment(true);
     let data: any = null;
     let error: any = null;
     try {
-      const response = await supabase.rpc("record_customer_payment", {
-        p_invoice_id: invoice.id,
-        p_amount: paymentAmount,
-        p_payment_method: paymentMethod,
-        p_reference: paymentReference.trim() || null,
-      });
+      const response = depositAccounts
+        ? await supabase.rpc("record_customer_payment_to_account", {
+            p_invoice_id: invoice.id,
+            p_amount: paymentAmount,
+            p_payment_method: paymentMethod,
+            p_deposit_account_code: depositKind ? depositCode : null,
+            p_reference: paymentReference.trim() || null,
+          })
+        : await supabase.rpc("record_customer_payment", {
+            p_invoice_id: invoice.id,
+            p_amount: paymentAmount,
+            p_payment_method: paymentMethod,
+            p_reference: paymentReference.trim() || null,
+          });
       data = response.data;
       error = response.error;
     } catch (rpcError) {
@@ -2370,9 +2421,10 @@ function InvoicePayment({
       });
       onBack();
     } else {
+      const message = String(error?.message ?? "");
       toast({
         title: t("تعذر تسديد الفاتورة"),
-        description: String(error?.message ?? t("يرجى المحاولة لاحقاً")),
+        description: message ? t(treasuryErrorText(message)) : t("يرجى المحاولة لاحقاً"),
         variant: "destructive",
       });
     }
@@ -2396,7 +2448,7 @@ function InvoicePayment({
         </div>
         <button
           onClick={handleSave}
-          disabled={savingPayment || fullyPaid}
+          disabled={savingPayment || fullyPaid || depositLoading || Boolean(depositError)}
           className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded hover:bg-indigo-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
         >
           {savingPayment && <Loader2 className="inline h-4 w-4 animate-spin me-1" />}
@@ -2459,7 +2511,40 @@ function InvoicePayment({
                 <option value="شيك">{t("شيك")}</option>
               </select>
             </div>
-            <div className="space-y-1 md:col-span-2">
+            {depositError ? (
+              <div className="space-y-1 md:col-span-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 text-start">
+                {t("تعذّر تحميل حسابات الإيداع، فتوقف الحفظ حتى لا يُسجَّل السداد في حساب غير المقصود.")}{" "}
+                <button type="button" onClick={() => setDepositReload((value) => value + 1)} className="font-semibold underline">
+                  {t("إعادة المحاولة")}
+                </button>
+              </div>
+            ) : null}
+            {depositAccounts ? (
+              <div className="space-y-1">
+                <label className="text-[12px] font-semibold text-muted-foreground block text-start">
+                  {t("حساب الإيداع")}
+                </label>
+                {depositKind ? (
+                  <select
+                    value={depositCode}
+                    onChange={(event) => setDepositCode(event.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-sm text-start focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none bg-white"
+                  >
+                    {depositOptions.length === 0 ? <option value="">{t("لا توجد خزينة متاحة لك من هذا النوع")}</option> : null}
+                    {depositOptions.map((account) => (
+                      <option key={account.code} value={account.code}>
+                        {`${account.code} - ${locale === "en" && account.nameEn ? account.nameEn : account.name}${account.bankName ? ` (${account.bankName})` : ""}`}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="w-full px-3 py-2 border border-slate-200 rounded text-sm text-start bg-slate-50 text-slate-600">
+                    {t("شيكات تحت التحصيل")} (1112)
+                  </div>
+                )}
+              </div>
+            ) : null}
+            <div className={`space-y-1 ${depositAccounts ? "" : "md:col-span-2"}`}>
               <label className="text-[12px] font-semibold text-muted-foreground block text-start">
                 {t("مرجع السداد")}
               </label>

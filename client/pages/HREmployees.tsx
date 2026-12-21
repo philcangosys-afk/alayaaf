@@ -29,7 +29,8 @@ import { PageHeader } from "@/components/SalesPageUI";
 import EmployeeForm, { computeTotalSalary, emptyForm, mapRowToForm } from "./EmployeeForm";
 import type { EmpFormData } from "./EmployeeForm";
 import { EmployeePhoto, employeeFileName, isEmployeeStoragePath, openEmployeeFile } from "@/components/hr/employeeFiles";
-import { printReport } from "@/lib/reportExport";
+import { exportReportExcel, printReport } from "@/lib/reportExport";
+import ExportButtons from "@/components/ExportButtons";
 import { loadOrgEnglishNames } from "@/lib/orgNames";
 import EmployeeDeleteDialog, { type DeletableEmployee } from "@/components/hr/EmployeeDeleteDialog";
 import BulkScheduleDialog from "@/components/hr/BulkScheduleDialog";
@@ -446,27 +447,30 @@ export default function HREmployees({ scope }: { scope?: "basic" } = {}) {
   // التصدير والطباعة: كل المحددين إن وُجد تحديد (ولو أخفاهم الفلتر الحالي؛ التحديد يبقى بين الفلاتر)، وإلا كل نتائج الفلتر
   const outputRows = selectedIds.size ? employees.filter((employee) => selectedIds.has(employee.id)) : filtered;
 
-  const printEmployees = () => {
-    if (!outputRows.length) {
-      toast({ title: t("لا توجد بيانات للطباعة") });
-      return;
-    }
+  // EXP-01: تقرير الموظفين نفسه للطباعة/PDF وExcel: أعمدة الطباعة المعتادة، والاختيارية منها (الإدارة، الجنسية، الهوية،
+  // التعيين، الجوال) حسب ظهورها في الجدول. السجل الكامل بالبريد وجدول الدوام من أيقونة التنزيل في شريط الجدول.
+  const employeesReport = () => {
+    // العروض بوحدة أعمدة Excel محسوبة لخط الطباعة (Tahoma عريض 12.5 على A4 أفقية، فمجموعها لا يتجاوز 220 مع كل
+    // الأعمدة): رقم الهوية والتاريخ والجوال الدولي (+966...) في سطر واحد بهامش، والأسماء والمسميات تلتف بين الكلمات
     const columns = [
-      { key: "number", label: t("الرقم الوظيفي") },
-      { key: "name", label: t("الاسم") },
-      { key: "branch", label: t("الفرع") },
-      ...(visibleColumns.directorate ? [{ key: "directorate", label: t("الإدارة") }] : []),
-      { key: "department", label: t("القسم") },
-      { key: "jobTitle", label: t("المسمى الوظيفي") },
-      ...(visibleColumns.nationality ? [{ key: "nationality", label: t("الجنسية") }] : []),
-      ...(visibleColumns.nationalId ? [{ key: "nationalId", label: t("رقم الهوية") }] : []),
-      ...(visibleColumns.hireDate ? [{ key: "hireDate", label: t("تاريخ التعيين") }] : []),
-      ...(visibleColumns.phone ? [{ key: "phone", label: t("رقم الجوال") }] : []),
-      { key: "status", label: t("الحالة") },
+      { key: "number", label: t("الرقم الوظيفي"), width: 16 },
+      { key: "name", label: t("الاسم"), width: 26 },
+      { key: "branch", label: t("الفرع"), width: 16 },
+      ...(visibleColumns.directorate ? [{ key: "directorate", label: t("الإدارة"), width: 18 }] : []),
+      { key: "department", label: t("القسم"), width: 18 },
+      { key: "jobTitle", label: t("المسمى الوظيفي"), width: 18 },
+      ...(visibleColumns.nationality ? [{ key: "nationality", label: t("الجنسية"), width: 15 }] : []),
+      ...(visibleColumns.nationalId ? [{ key: "nationalId", label: t("رقم الهوية"), width: 20 }] : []),
+      ...(visibleColumns.hireDate ? [{ key: "hireDate", label: t("تاريخ التعيين"), width: 19 }] : []),
+      // الجوال من اليسار إلى اليمين حتى في الجدول العربي فلا تنتقل «+» في الأرقام الدولية إلى آخرها
+      ...(visibleColumns.phone ? [{ key: "phone", label: t("رقم الجوال"), width: 25, ltr: true }] : []),
+      { key: "status", label: t("الحالة"), width: 10 },
     ];
-    const opened = printReport({
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh" }).format(new Date());
+    return {
       title: listTitle,
-      subtitle: selectedIds.size ? `${t("الموظفون المحددون")}: ${outputRows.length}` : `${t("حسب الفلتر الحالي")}: ${outputRows.length}`,
+      // العدد في سطر البيانات («عدد السجلات»)، فلا يتكرر هنا
+      subtitle: selectedIds.size ? t("الموظفون المحددون") : t("حسب الفلتر الحالي"),
       columns,
       rows: outputRows.map((employee) => ({
         number: employee.accountTitle && employee.accountTitle !== employee.empId ? `${employee.accountTitle} (${employee.empId})` : employee.empId,
@@ -481,10 +485,29 @@ export default function HREmployees({ scope }: { scope?: "basic" } = {}) {
         phone: employee.phone,
         status: t(employee.status),
       })),
-      fileName: "employees",
+      fileName: locale === "en" ? `Employees-List-${today}` : `قائمة-الموظفين-${today}`,
       landscape: true,
-    });
+      // Excel: ارتفاع الصف بقدر الاسم أو المسمى الطويل فلا يُقص، والطباعة: عمود الترقيم يتسع لـ 100 صف فأكثر
+      fitRows: true,
+    };
+  };
+
+  const printEmployees = () => {
+    if (!outputRows.length) {
+      toast({ title: t("لا توجد بيانات للطباعة") });
+      return;
+    }
+    const opened = printReport(employeesReport());
     if (!opened) toast({ title: t("تعذر فتح نافذة الطباعة"), description: t("اسمح بالنوافذ المنبثقة لهذا الموقع"), variant: "destructive" });
+  };
+
+  // Excel بالتصميم نفسه للطباعة (الشعاران والعنوان ورأس ملوّن) وبلغة الواجهة
+  const exportEmployeesListExcel = async () => {
+    if (!outputRows.length) {
+      toast({ title: t("لا توجد بيانات للتصدير") });
+      return;
+    }
+    await exportReportExcel(employeesReport());
   };
 
   const exportSafeEmployeesExcel = async () => {
@@ -971,6 +994,8 @@ export default function HREmployees({ scope }: { scope?: "basic" } = {}) {
             {basicOnly && <p className="mt-1 text-xs text-gray-500">{t("الموظفون على كفالة الشركة (نوع التوظيف: أساسي)")}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {/* EXP-01: تصدير القائمة الظاهرة إكسل وPDF */}
+            <ExportButtons onExcel={exportEmployeesListExcel} onPdf={printEmployees} disabled={!outputRows.length} />
             {/* IMP-01: الاستيراد لمن يدير الموظفين (القاعدة تفرض ذلك عند الحفظ أيضًا) */}
             {canManageEmployees && <EmployeesImportButton onDone={() => setRefreshKey((k) => k + 1)} />}
             <button
@@ -1000,7 +1025,7 @@ export default function HREmployees({ scope }: { scope?: "basic" } = {}) {
               )}
             </span>
             <div className="flex items-center gap-1">
-              <button onClick={() => void exportSafeEmployeesExcel()} title={selectedIds.size ? t("تحميل المحددين Excel") : t("تحميل تقرير الموظفين Excel")} className="p-1.5 rounded hover:bg-white/20 transition"><Download className="h-4 w-4" /></button>
+              <button onClick={() => void exportSafeEmployeesExcel()} title={selectedIds.size ? t("تحميل السجل الكامل للمحددين (إكسل)") : t("تحميل السجل الكامل للموظفين (إكسل)")} className="p-1.5 rounded hover:bg-white/20 transition"><Download className="h-4 w-4" /></button>
               <button onClick={printEmployees} title={selectedIds.size ? t("طباعة المحددين") : t("طباعة")} className="p-1.5 rounded hover:bg-white/20 transition"><Printer className="h-4 w-4" /></button>
               <button onClick={() => setRefreshKey((k) => k + 1)} title={t("تحديث")} className="p-1.5 rounded hover:bg-white/20 transition"><RefreshCw className="h-4 w-4" /></button>
               <div className="relative">

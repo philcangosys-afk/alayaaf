@@ -27,12 +27,15 @@ export const statementPrintMetrics = (totalWidth: number) => ({
   pageSize: totalWidth > 380 ? "A3" : "A4",
 });
 
-/** تنسيق الطباعة الصفراء لنوافذ الطباعة المكتوبة نصًا (الترويسة في رأس الجدول فتتكرر في كل صفحة) */
+/**
+ * تنسيق الطباعة الصفراء لنوافذ الطباعة المكتوبة نصًا (الترويسة في رأس الجدول فتتكرر في كل صفحة).
+ * حشوة بكسل على جانبي الصفحة: الجدول بعرض 100% يقع حده الأيمن على حافة منطقة الطباعة فيُقص في PDF (EXP-01)
+ */
 export const statementPrintCss = ({ totalWidth, english, landscape = true }: { totalWidth: number; english: boolean; landscape?: boolean }) => {
   const { fontPx, rowHeight, cellPadding, pageSize } = statementPrintMetrics(totalWidth);
   return `@page{size:${pageSize} ${landscape ? "landscape" : "portrait"};margin:8mm}
 *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-body{margin:0;background:#fff;color:#000;font-family:${english ? "\"Calibri\",\"Segoe UI\",Arial,sans-serif" : "\"Tajawal\",\"Tahoma\",Arial,sans-serif"}}
+body{margin:0;padding:0 1px;background:#fff;color:#000;font-family:${english ? "\"Calibri\",\"Segoe UI\",Arial,sans-serif" : "\"Tajawal\",\"Tahoma\",Arial,sans-serif"}}
 ${PRINT_BRAND_CSS}
 .title{font-size:${Math.max(15, fontPx + 6)}px;font-weight:800}
 .meta{margin-top:5px;font-size:${Math.max(9, fontPx - 1.5)}px;font-weight:600;color:#333}
@@ -55,7 +58,11 @@ tr:not(.in-block){break-inside:avoid;page-break-inside:avoid}
 // ───────────────────────────── Excel ─────────────────────────────
 
 /** عمود في ورقة الكشف: label مترجم مسبقًا، والعرض بعرض أعمدة Excel (أحرف) */
-export type StatementColumn = { key: string; label: string; width: number; money?: boolean; numFmt?: string };
+export type StatementColumn = {
+  key: string; label: string; width: number; money?: boolean; numFmt?: string;
+  /** قيمة لاتينية (جوال دولي، بريد، رقم ضريبي) تُقرأ من اليسار إلى اليمين حتى في الورقة العربية فلا تنتقل «+» إلى آخر الرقم */
+  ltr?: boolean;
+};
 
 /** قسم من الكشف (طريقة صرف): صفوفه، ثم سطر مجموعه إن وُجد */
 export type StatementSection = {
@@ -81,6 +88,8 @@ export type StatementSheetSpec = {
   emptyText?: string;
   /** اتجاه الورقة عند الطباعة من Excel (الافتراضي أفقي) */
   landscape?: boolean;
+  /** ارتفاع كل صف بعدد أسطر أطول خانة ملتفة فيه (الاسم والعنوان الطويلان) فلا يُقص النص؛ بدونه 22 ثابتًا كما كان */
+  fitRowHeight?: boolean;
   rtl: boolean;
 };
 
@@ -90,6 +99,29 @@ const black = { style: "thin" as const, color: { argb: "FF000000" } };
 const boxBorder: Partial<Borders> = { top: black, left: black, bottom: black, right: black };
 const MONEY_FORMAT = "#,##0.00";
 const SIGNATURE_BLOCK = 8;
+
+/**
+ * عدد الأسطر التقديري لنص ملتف بين الكلمات في خانة بعرض width (وحدة أعمدة Excel) بخط 10 عريض.
+ * التقدير يميل إلى الزيادة (سطر أطول قليلًا أفضل من نص مقصوص).
+ */
+const wrappedLines = (value: unknown, width: number) => {
+  const text = value === null || value === undefined ? "" : String(value).trim();
+  if (!text) return 1;
+  // 0.9: الأحرف اللاتينية الكبيرة العريضة (Calibri عريض) أعرض من وحدة عرض العمود
+  const capacity = Math.max(4, Math.floor(width * 0.9) - 2);
+  return text.split(/\r?\n/).reduce((total, paragraph) => {
+    let lines = 1;
+    let used = 0;
+    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      const needed = used ? used + 1 + word.length : word.length;
+      if (needed <= capacity) { used = needed; continue; }
+      // الكلمة لا تتسع في السطر: تبدأ سطرًا جديدًا (والأطول من السطر تنكسر على أكثر من سطر)
+      lines += (used ? 1 : 0) + Math.floor((word.length - 1) / capacity);
+      used = ((word.length - 1) % capacity) + 1;
+    }
+    return total + lines;
+  }, 0);
+};
 
 /** عرض العمود بالبكسل كما يحسبه Excel تقريبًا (خط Calibri 11) */
 const columnPixels = (width: number) => Math.floor(width * 7 + 5);
@@ -203,11 +235,11 @@ export function writeStatementSheet(workbook: Workbook, sheet: Worksheet, spec: 
   });
   header.height = 32;
 
-  const styleCell = (rowNumber: number, columnNumber: number, options: { money?: boolean; numFmt?: string; fill?: string; size?: number } = {}) => {
+  const styleCell = (rowNumber: number, columnNumber: number, options: { money?: boolean; numFmt?: string; fill?: string; size?: number; ltr?: boolean } = {}) => {
     const cell = sheet.getCell(rowNumber, columnNumber);
     cell.border = boxBorder;
     cell.font = { bold: true, size: options.size ?? 10 };
-    cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true, readingOrder };
+    cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true, readingOrder: options.ltr ? "ltr" : readingOrder };
     if (options.numFmt) cell.numFmt = options.numFmt;
     else if (options.money) cell.numFmt = MONEY_FORMAT;
     if (options.fill) cell.fill = solid(options.fill);
@@ -229,11 +261,13 @@ export function writeStatementSheet(workbook: Workbook, sheet: Worksheet, spec: 
       rowNumber += 1;
       columns.forEach((column, index) => {
         const value = row[column.key];
-        const cell = styleCell(rowNumber, index + 1, { money: column.money, numFmt: column.numFmt });
+        const cell = styleCell(rowNumber, index + 1, { money: column.money, numFmt: column.numFmt, ltr: column.ltr });
         cell.value = column.money && value !== "" && value !== null && value !== undefined && !Number.isNaN(Number(value)) ? Number(value) : (value as string | number | null | undefined) ?? "";
       });
       if (signature) styleCell(rowNumber, count);
-      sheet.getRow(rowNumber).height = 22;
+      const lines = spec.fitRowHeight ? Math.max(1, ...columns.map((column, index) => (column.money ? 1 : wrappedLines(row[column.key], column.width)))) : 1;
+      // 409 نقطة: أقصى ارتفاع صف في Excel
+      sheet.getRow(rowNumber).height = lines > 1 ? Math.min(409, lines * 13 + 6) : 22;
     });
     // التوقيع: في مدد والتحويل البنكي اسم الطريقة على كتل من 8 صفوف (كالطباعة) فيظهر في كل صفحة مطبوعة
     if (signature && mergedSignature && section.rows.length) {

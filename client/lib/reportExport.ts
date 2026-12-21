@@ -22,6 +22,8 @@ export type ReportColumn = {
   width?: number;
   /** عمود مبلغ: يُنسَّق بمنزلتين (#,##0.00) ويُجمع في سطر الإجمالي إن أُعطي totals */
   money?: boolean;
+  /** قيمة لاتينية (جوال دولي، بريد، رقم ضريبي) تُعرض من اليسار إلى اليمين حتى في الجدول العربي (الثيم الأصفر) */
+  ltr?: boolean;
 };
 
 export type ReportBrand = {
@@ -56,6 +58,8 @@ type ReportExportOptions = {
   theme?: "statement" | "classic";
   /** مجاميع الأعمدة المالية: سطر «الإجمالي» بالأصفر أسفل الجدول (الثيم الأصفر) */
   totals?: Record<string, number>;
+  /** القوائم (الثيم الأصفر): في Excel ارتفاع كل صف بقدر أطول نص ملتف فيه فلا يُقص، وفي الطباعة عمود الترقيم يتسع لأرقام الصفوف */
+  fitRows?: boolean;
 };
 
 const isStatementTheme = (options: ReportExportOptions) => (options.theme ?? (options.brand ? "classic" : "statement")) === "statement";
@@ -130,13 +134,13 @@ export function printReport(options: ReportExportOptions) {
   return true;
 }
 
-export function exportReportExcel(options: ReportExportOptions) {
+export function exportReportExcel(options: ReportExportOptions): Promise<void> | void {
   if (isStatementTheme(options)) {
-    void exportStatementReportExcel(options).catch((error) => {
+    // يُعاد الوعد (EXP-01) حتى ينتظره الزر؛ المستدعون القدامى يتجاهلونه كما كانوا
+    return exportStatementReportExcel(options).catch((error) => {
       console.error(error);
       toast({ title: localize("تعذر إنشاء ملف Excel"), variant: "destructive" });
     });
-    return;
   }
   const { title, subtitle, columns, rows, fileName, summary = [], brand } = options;
   const english = currentLocale() === "en";
@@ -182,13 +186,14 @@ const metaParts = (subtitle: string | undefined, count: number) => [
 ].filter(Boolean);
 
 /** طباعة تقرير بالثيم الأصفر: الترويسة (الشعاران والعنوان) في رأس الجدول فتتكرر في كل صفحة، والإجمالي بالأصفر */
-function printStatementReport({ title: rawTitle, subtitle, columns, rows, summary = [], landscape = false, totals }: ReportExportOptions) {
+function printStatementReport({ title: rawTitle, subtitle, columns, rows, summary = [], landscape = false, totals, fitRows = false }: ReportExportOptions) {
   const english = currentLocale() === "en";
   const title = localize(rawTitle);
   const printWindow = window.open("", "_blank");
   if (!printWindow) return false;
   const labels = columns.map((column) => localize(column.label));
-  const indexWidth = 6;
+  // القوائم الطويلة (fitRows): عمود الترقيم يتسع لرقم الصف (100 فما فوق) فلا ينكسر على سطرين؛ غيرها كما كان
+  const indexWidth = fitRows ? Math.max(6, String(rows.length).length * 2 + 2) : 6;
   const widths = columns.map((column, index) => columnWidth(column, labels[index]));
   const totalWidth = widths.reduce((sum, width) => sum + width, indexWidth);
   // العرض المكافئ في الورقة الأفقية (الطولية أضيق بنحو الثلث)
@@ -197,7 +202,7 @@ function printStatementReport({ title: rawTitle, subtitle, columns, rows, summar
   const colgroup = `<colgroup><col style="width:${((indexWidth / totalWidth) * 100).toFixed(2)}%">${widths.map((width) => `<col style="width:${((width / totalWidth) * 100).toFixed(2)}%">`).join("")}</colgroup>`;
   const cell = (column: ReportColumn, value: ReportCell) => escapeReportHtml(column.money ? moneyText(value) : localizeCell(value));
   let body = rows.length
-    ? rows.map((row, index) => `<tr><td>${index + 1}</td>${columns.map((column) => `<td>${cell(column, row[column.key])}</td>`).join("")}</tr>`).join("")
+    ? rows.map((row, index) => `<tr><td>${index + 1}</td>${columns.map((column) => `<td${column.ltr ? ' dir="ltr"' : ""}>${cell(column, row[column.key])}</td>`).join("")}</tr>`).join("")
     : `<tr><td colspan="${count}" class="empty">${escapeReportHtml(localize("لا توجد بيانات في التقرير"))}</td></tr>`;
   if (totals && rows.length) {
     // «الإجمالي» على الأعمدة قبل أول عمود مالي (ومعها عمود الترقيم)، ثم مجموع كل عمود مالي
@@ -287,7 +292,7 @@ ${sheetHtml}
 }
 
 /** Excel تقرير بالثيم الأصفر: نفس الترويسة والرأس الأصفر والحدود السوداء، والإجمالي بالأصفر، والملخص أسفله */
-async function exportStatementReportExcel({ title, subtitle, columns, rows, fileName, summary = [], totals, landscape = false }: ReportExportOptions) {
+async function exportStatementReportExcel({ title, subtitle, columns, rows, fileName, summary = [], totals, landscape = false, fitRows = false }: ReportExportOptions) {
   const english = currentLocale() === "en";
   const { default: ExcelJS } = await import("exceljs");
   const workbook = new ExcelJS.Workbook();
@@ -299,7 +304,7 @@ async function exportStatementReportExcel({ title, subtitle, columns, rows, file
     meta: metaParts(subtitle, rows.length),
     columns: [
       { key: INDEX_KEY, label: english ? "#" : "م", width: 6 },
-      ...columns.map((column, index) => ({ key: column.key, label: labels[index], width: columnWidth(column, labels[index]), money: column.money })),
+      ...columns.map((column, index) => ({ key: column.key, label: labels[index], width: columnWidth(column, labels[index]), money: column.money, ltr: column.ltr })),
     ],
     sections: [{
       rows: rows.map((row, index) => ({
@@ -319,6 +324,7 @@ async function exportStatementReportExcel({ title, subtitle, columns, rows, file
     emptyText: localize("لا توجد بيانات في التقرير"),
     // اتجاه الورقة كالطباعة؛ العريض جدًا أفقي دائمًا
     landscape: landscape || columns.reduce((sum, column, index) => sum + columnWidth(column, labels[index]), 6) > 120,
+    fitRowHeight: fitRows,
     rtl: !english,
   });
   // اسم الملف بلغة الواجهة (إن كان نصًا ثابتًا له ترجمة)، بلا رموز لا يقبلها نظام الملفات

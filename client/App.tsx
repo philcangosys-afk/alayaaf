@@ -124,6 +124,7 @@ import AccountingSettings from "./pages/AccountingSettings";
 import FixedAssets from "./pages/FixedAssets";
 import Tax from "./pages/Tax";
 import BankAccounts from "./pages/BankAccounts";
+import Treasuries from "./pages/Treasuries";
 import TaxReports from "./pages/TaxReports";
 import AccountingReports from "./pages/AccountingReports";
 import AccountantWorkspace from "./pages/AccountantWorkspace";
@@ -313,6 +314,7 @@ const App = () => (
           <Route path="/crm/vendors" element={<CRM />} />
           <Route path="/crm/reports" element={<CRM />} />
           <Route path="/expenses" element={<ChartOfAccounts />} />
+          <Route path="/expenses/treasuries" element={<Treasuries />} />
           <Route path="/expenses/bank-accounts" element={<BankAccounts />} />
           <Route path="/expenses/manual-journals" element={<ManualJournals />} />
           <Route path="/expenses/reclassification" element={<BulkReclassification />} />

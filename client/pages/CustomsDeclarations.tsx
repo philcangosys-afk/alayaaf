@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "@/hooks/use-toast";
 import { useI18n } from "@/i18n";
 import { supabase } from "@/lib/supabaseClient";
+import { listMyTreasuryAccounts } from "@/lib/treasury";
 import { riyadhDateString } from "@/lib/utils";
 import { canManagePerm } from "@/lib/authSession";
 import { useRolePermissions } from "@/hooks/useRolePermissions";
@@ -62,6 +63,7 @@ const errorText = (message: string, t: (key: string) => string) => {
     ["CUSTOMS_DECLARATION_ALREADY_REVERSED", "البيان معكوس مسبقًا"],
     ["ACCOUNTING_FISCAL_PERIOD_CLOSED", "الفترة المحاسبية مقفلة"],
     ["ACCOUNTING_FISCAL_PERIOD_REQUIRED", "لا توجد فترة محاسبية لهذا التاريخ"],
+    ["TREASURY_ACCESS_DENIED", "هذه الخزينة مخصصة لفروع أو مستخدمين آخرين"],
   ];
   const hit = map.find(([code]) => message.includes(code));
   return hit ? t(hit[1]) : message;
@@ -86,7 +88,7 @@ const emptyForm = (today: string) => ({
 });
 
 export default function CustomsDeclarations() {
-  const { t, direction, formatDate, formatNumber } = useI18n();
+  const { t, direction, formatDate, formatNumber, locale } = useI18n();
   const formatAmount = (value: number) => formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const { permissions } = useRolePermissions();
   // نفس فحص القاعدة (accounting_access_allowed للإدارة)
@@ -110,7 +112,7 @@ export default function CustomsDeclarations() {
   useEffect(() => {
     let active = true;
     const load = async () => {
-      const [declarationsResult, banksResult, vendorsResult, invoicesResult, accountsResult] = await Promise.all([
+      const [declarationsResult, banksResult, vendorsResult, invoicesResult, accountsResult, usableTreasuries] = await Promise.all([
         supabase
           .from("customs_declarations")
           .select("id, declaration_number, declaration_date, purchase_invoice_id, description, customs_value, customs_duties, other_charges, vat_base, exempt_base, import_vat, payment_route, bank_account_code, agent_vendor_id, status, reversed_on, reversal_reason")
@@ -125,6 +127,8 @@ export default function CustomsDeclarations() {
           .eq("accounting_status", "posted")
           .order("date", { ascending: false }),
         supabase.rpc("list_purchase_item_accounts"),
+        // TR-01: الخزائن والبنوك المتاحة للمستخدم؛ null قبل تشغيل TR2 فتبقى القائمة كما كانت
+        listMyTreasuryAccounts(),
       ]);
       if (!active) return;
       if (declarationsResult.error) {
@@ -153,7 +157,11 @@ export default function CustomsDeclarations() {
           reversalReason: String(row.reversal_reason ?? ""),
         })),
       );
-      setBanks((banksResult.data ?? []).map((row: any) => ({ code: String(row.account_code), label: `${row.account_code} - ${row.name}` })));
+      setBanks(
+        usableTreasuries
+          ? usableTreasuries.map((row) => ({ code: row.code, label: `${row.code} - ${locale === "en" && row.nameEn ? row.nameEn : row.name}` }))
+          : (banksResult.data ?? []).map((row: any) => ({ code: String(row.account_code), label: `${row.account_code} - ${row.name}` })),
+      );
       setVendors((vendorsResult.data ?? []).map((row: any) => ({ code: String(row.id), label: `${row.vendor_number ? `${row.vendor_number} - ` : ""}${row.name}` })));
       setImportInvoices(
         (invoicesResult.data ?? []).map((row: any) => ({

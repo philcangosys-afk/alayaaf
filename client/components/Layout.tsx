@@ -111,7 +111,8 @@ const navSubMenus: Record<
     { label: "التقارير", href: "/crm/reports" },
   ],
   "/expenses": [
-    { label: "الحسابات البنكية", href: "/expenses/bank-accounts" },
+    { label: "الخزائن والبنوك", href: "/expenses/treasuries" },
+    { label: "التسوية البنكية", href: "/expenses/bank-accounts" },
     { label: "القيود اليدوية", href: "/expenses/manual-journals" },
     { label: "إعادة التصنيف الجماعي", href: "/expenses/reclassification" },
     { label: "شجرة الحسابات", href: "/expenses" },

@@ -31,6 +31,7 @@ import { COMPANY_PROFILE } from "@/lib/companyProfile";
 import PartyRegistrationDialog from "@/components/PartyRegistrationDialog";
 import { canManagePerm, checkPerm } from "@/lib/authSession";
 import { useRolePermissions } from "@/hooks/useRolePermissions";
+import { listMyTreasuryAccounts } from "@/lib/treasury";
 import {
   PageHeader,
   FilterBar,
@@ -2222,6 +2223,7 @@ const purchasePaymentErrorText = (message: string, t: (key: string) => string) =
     ["ACCOUNTING_FISCAL_PERIOD_REQUIRED", "لا توجد فترة محاسبية لهذا التاريخ"],
     ["POSTED_PURCHASE_INVOICE_REQUIRED", "الفاتورة غير مرحّلة محاسبيًا"],
     ["PURCHASE_PAYMENT_NOT_FOUND", "السداد غير موجود؛ حدّث الصفحة"],
+    ["TREASURY_ACCESS_DENIED", "هذه الخزينة مخصصة لفروع أو مستخدمين آخرين"],
   ];
   const hit = map.find(([code]) => message.includes(code));
   return hit ? t(hit[1]) : message;
@@ -2257,7 +2259,7 @@ function InvoicePayment({
   onUpdated: (i: PurchaseInvoice) => void;
   onRefreshed: (i: PurchaseInvoice) => void;
 }) {
-  const { t, direction, formatNumber, formatDate } = useI18n();
+  const { t, direction, formatNumber, formatDate, locale } = useI18n();
   const formatAmount = (value: number) =>
     formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const displayDate = (value: string) =>
@@ -2320,22 +2322,27 @@ function InvoicePayment({
 
   useEffect(() => {
     let active = true;
-    supabase
-      .from("accounting_bank_accounts")
-      .select("account_code, name, bank_name, account_kind")
-      .eq("active", true)
-      .order("name")
-      .then(({ data }) => {
-        if (!active) return;
-        setAccounts(
-          (data ?? []).map((row: Record<string, unknown>) => ({
-            code: String(row.account_code),
-            name: String(row.name ?? ""),
-            bankName: String(row.bank_name ?? ""),
-            kind: row.account_kind === "cash" ? "cash" : "bank",
-          })),
-        );
-      });
+    // TR-01: الخزائن والبنوك النشطة المتاحة للمستخدم (حسب فروعها ومستخدميها). قبل تشغيل TR2 تبقى القائمة كما كانت.
+    void listMyTreasuryAccounts().then(async (usable) => {
+      if (usable) {
+        if (active) setAccounts(usable.map((row) => ({ code: row.code, name: locale === "en" && row.nameEn ? row.nameEn : row.name, bankName: row.bankName, kind: row.kind })));
+        return;
+      }
+      const { data } = await supabase
+        .from("accounting_bank_accounts")
+        .select("account_code, name, bank_name, account_kind")
+        .eq("active", true)
+        .order("name");
+      if (!active) return;
+      setAccounts(
+        (data ?? []).map((row: Record<string, unknown>) => ({
+          code: String(row.account_code),
+          name: String(row.name ?? ""),
+          bankName: String(row.bank_name ?? ""),
+          kind: row.account_kind === "cash" ? "cash" : "bank",
+        })),
+      );
+    });
     loadPayments();
     // أرقام الفاتورة من القاعدة لا من القائمة (قد تكون قديمة)
     reloadInvoice().then((fresh) => {
