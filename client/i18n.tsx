@@ -6982,6 +6982,45 @@ Object.assign(translations, {
   "يُنشأ له حساب فرعي تحت «النقد وما يعادله» في شجرة الحسابات": "A sub-account is created for it under “Cash and Equivalents” in the chart of accounts",
 });
 
+// HR-36: دخول أو خروج بوقت واحد في حساب الدوام (كسمارت)
+Object.assign(translations, {
+  "الوقت": "Time",
+  "دخول/خروج": "Check-in/Check-out",
+  "حالة الحضور الحالية": "Current attendance status",
+  "جاري قراءة حالة الحضور...": "Reading attendance status...",
+  "تعذر قراءة حالة الحضور": "Could not read the attendance status",
+  "من الموظفين المحددين": "Of the selected employees",
+  "لديهم دخول بلا خروج": "checked in without check-out",
+  "مكتمل الدخول والخروج": "with check-in and check-out",
+  "بصمة جوال موثّقة لا تُمس": "verified mobile punch (left unchanged)",
+  "الإجراء التالي يجب أن يكون": "The next action should be",
+  "لا يوجد تسجيل لهذا الموظف في هذا اليوم.": "No record for this employee on this day.",
+  "اليوم مسجل بحالة": "The day is recorded as",
+  "بلا وقت دخول.": "without a check-in time.",
+  "آخر إجراء كان دخول في": "Last action was check-in at",
+  "بتاريخ": "on",
+  "مسجل دخول": "Check-in recorded at",
+  "وخروج": "and check-out at",
+  "في هذا اليوم؛ الحفظ يعدّل الوقت المختار.": "on this day; saving changes the selected time.",
+  "حدد الوقت": "Select the time",
+  "الدخول يُسجَّل وحده ويُضاف الخروج لاحقًا باختيار «خروج». لموظف واحد يُعدَّل دخوله المسجل ويبقى خروجه، ولعدة موظفين يُضاف الدخول لمن لا تسجيل له في هذا اليوم فقط. لا تُستبدل بصمات الموظفين الموثّقة من بوابة الموظف": "The check-in is recorded on its own; add the check-out later by choosing “Check-out”. For one employee, the recorded check-in is changed and the check-out is kept; for several employees, the check-in is added only for those with no record on this day. Verified punches from the employee portal are never replaced",
+  "الخروج يُسجَّل على سجل يوم الدخول: لعدة موظفين لمن له دخول بلا خروج فقط، ولموظف واحد يُعدَّل خروجه المسجل. خروج قبل وقت الدخول يُعد وردية ليلية (حتى 16 ساعة). بصمة الجوال الموثّقة يُكمَل خروجها المنسي لموظف واحد فقط": "The check-out is recorded on the check-in day’s record: for several employees only for those checked in without a check-out; for one employee the recorded check-out is changed. A check-out earlier than the check-in counts as a night shift (up to 16 hours). A verified mobile punch gets its forgotten check-out completed for one employee only",
+  "تُحضَّر أيام عمل كل موظف حسب جدول دوامه فقط (تُستثنى أيام راحته والعطل الرسمية وإجازاته المعتمدة؛ اليوم الواحد يُقبل كما هو)، وتُضاف الأيام غير المسجلة فقط: لا يُعدَّل أي سجل موجود ولا تُستبدل بصمات الموظفين الموثّقة من بوابة الموظف": "Only each employee’s work days per their schedule are prepared (rest days, official holidays and approved leaves are excluded; a single day is accepted as is), and only unrecorded days are added: no existing record is changed and verified punches from the employee portal are never replaced",
+  "إضافة دخول من حساب الدوام": "Check-in added from attendance calculation",
+  "إضافة خروج من حساب الدوام": "Check-out added from attendance calculation",
+  "سجل هذا اليوم بصمة موثّقة من بوابة الموظف؛ يُعدَّل دخولها من زر التعديل في جدول الأيام مع كتابة السبب": "This day’s record is a verified punch from the employee portal; change its check-in with the edit button in the days table and write the reason",
+  "سجل هذا اليوم بصمة موثّقة من بوابة الموظف؛ يُعدَّل خروجها من زر التعديل في جدول الأيام مع كتابة السبب": "This day’s record is a verified punch from the employee portal; change its check-out with the edit button in the days table and write the reason",
+  "لا يوجد دخول مسجل لهذا الموظف في هذا اليوم؛ سجّل الدخول أولًا": "No check-in is recorded for this employee on this day; record the check-in first",
+  "موظف لا دخول له في هذا اليوم": "employee(s) with no check-in on this day",
+  "موظف وقت خروجه لا يطابق وقت دخوله (يساويه أو وردية أطول من 16 ساعة)": "employee(s) whose check-out does not match the check-in (equal, or a shift longer than 16 hours)",
+  "مسجل بلا وقت دخول (يُعدَّل لموظف واحد فقط)": "recorded without a check-in time (changed for one employee only)",
+  "منهم": "of whom",
+  "في هذا اليوم.": "on this day.",
+  "بصمة جوال موثّقة: يُكمَل خروجها المنسي فقط، وتعديل دخولها من زر التعديل في جدول الأيام.": "Verified mobile punch: only its forgotten check-out is completed here; change its check-in with the edit button in the days table.",
+  "بصمة جوال موثّقة: تُعدَّل من زر التعديل في جدول الأيام مع كتابة السبب.": "Verified mobile punch: change it with the edit button in the days table and write the reason.",
+  "تحديد": "Select",
+});
+
 export function useI18n() {
   const value = useContext(I18nContext);
   if (!value) throw new Error("useI18n must be used inside I18nProvider");

@@ -113,6 +113,8 @@ const ATTENDANCE_STOCK_NOTES = [
   "تحضير فردي من الإدارة",
   "تحضير متعدد من حساب الدوام",
   "إضافة دخول وخروج من حساب الدوام",
+  "إضافة دخول من حساب الدوام",
+  "إضافة خروج من حساب الدوام",
   "حذف الدخول والخروج من حساب الدوام",
   "تعديل من الإدارة",
   "إكمال انصراف منسي: من الإدارة",
@@ -334,6 +336,246 @@ export const manualAttendanceResultText = (result: ManualAttendanceResult, t: (t
   if (result.skippedLocked) parts.push(`${t("وتُرك")} ${formatNumber(result.skippedLocked)} ${t("سجل في شهر رواتبه معتمدة أو مرحّلة")}`);
   if (result.skippedOwn) parts.push(`${t("وتُرك")} ${formatNumber(result.skippedOwn)} ${t("سجل لك أنت (يسجّله مسؤول آخر)")}`);
   if (result.skippedConcurrent) parts.push(`${t("وتُرك")} ${formatNumber(result.skippedConcurrent)} ${t("سجل تغيّر أثناء الحفظ دون استبدال")}`);
+  return parts.join(currentLocale() === "en" ? ", " : "، ");
+};
+
+// ───────────── HR-36: دخول أو خروج بوقت واحد (كسمارت) ─────────────
+
+export type AttendancePunchKind = "in" | "out";
+export type AttendancePunchTarget = { emp_id: string; emp_name: string; department: string };
+/** حالة يوم الموظف قبل تسجيل الدخول أو الخروج */
+export type AttendancePunchState = {
+  empId: string;
+  /** none: لا سجل لليوم · no-times: سجل بلا دخول (غائب أو تحضير بلا أوقات) · open: دخول بلا خروج · complete: دخول وخروج */
+  stage: "none" | "no-times" | "open" | "complete";
+  id: string;
+  status: string;
+  checkIn: string;
+  checkOut: string;
+  /** الخروج المحفوظ null (لا نص فارغ): لشرط إكمال الخروج المنسي */
+  checkOutNull: boolean;
+  notes: string;
+  protected: boolean;
+  updatedAt: string;
+};
+export type AttendancePunchResult = ManualAttendanceResult & {
+  /** خروج لموظف لا دخول له في ذلك اليوم */
+  skippedNoCheckIn: number;
+  /** خروج يساوي وقت الدخول أو يجعل الوردية أطول من 16 ساعة (لعدة موظفين؛ لموظف واحد يظهر خطأ) */
+  skippedInvalidTime: number;
+};
+
+const PUNCH_IN_NOTE = "إضافة دخول من حساب الدوام";
+const PUNCH_OUT_NOTE = "إضافة خروج من حساب الدوام";
+const PUNCH_IN_OUT_NOTE = "إضافة دخول وخروج من حساب الدوام";
+/** «عمل عن بعد» تبقى عند تعديل وقت الدخول؛ غيرها (غائب أو متأخر مثلًا) يصبح «حاضر» ويُحسب التأخير من الوقت كما كان */
+const KEPT_PUNCH_STATUSES = ["عمل عن بعد"];
+const PUNCH_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const appendAttendanceNote = (existing: string, addition: string) => {
+  const current = existing.trim();
+  const extra = addition.trim();
+  if (!extra || current.includes(extra)) return current;
+  return current ? `${current} — ${extra}` : extra;
+};
+
+/** حالة يوم كل موظف (بالرقم الوظيفي) لتاريخ واحد: تُقرأ من الخادم لحظة الطلب */
+export async function loadAttendancePunchStates(empIds: string[], date: string): Promise<{ states: Map<string, AttendancePunchState>; error: unknown | null }> {
+  const states = new Map<string, AttendancePunchState>();
+  const ids = [...new Set(empIds.map((id) => String(id ?? "").trim()).filter(Boolean))];
+  ids.forEach((empId) => states.set(empId, { empId, stage: "none", id: "", status: "", checkIn: "", checkOut: "", checkOutNull: true, notes: "", protected: false, updatedAt: "" }));
+  if (!ids.length || !date) return { states, error: null };
+  try {
+    for (const part of chunk(ids, ID_CHUNK)) {
+      const found = await fetchAllRows<Record<string, unknown>>((start, end) => supabase
+        .from("attendance")
+        .select("id, emp_id, status, check_in, check_out, notes, entry_source, location_verified, check_in_latitude, check_out_latitude, updated_at")
+        .in("emp_id", part)
+        .eq("date", date)
+        .order("emp_id")
+        .order("id")
+        .range(start, end));
+      found.forEach((row) => {
+        const empId = String(row.emp_id ?? "").trim();
+        const checkIn = String(row.check_in ?? "").trim();
+        const checkOut = String(row.check_out ?? "").trim();
+        states.set(empId, {
+          empId,
+          stage: !checkIn ? "no-times" : checkOut ? "complete" : "open",
+          id: String(row.id ?? ""),
+          status: String(row.status ?? "").trim(),
+          checkIn,
+          checkOut,
+          checkOutNull: row.check_out === null || row.check_out === undefined,
+          notes: String(row.notes ?? "").trim(),
+          protected: isProtectedAttendance(row),
+          updatedAt: String(row.updated_at ?? ""),
+        });
+      });
+    }
+  } catch (error) {
+    return { states, error };
+  }
+  return { states, error: null };
+}
+
+/**
+ * ما يمكن حفظه فعلًا (بقواعد saveAttendancePunch): لموظف واحد دخول لكل سجل غير موثّق وخروج لمن له دخول؛
+ * لعدة موظفين دخول لمن لا سجل له فقط، وخروج لمن له دخول بلا خروج وسجله غير موثّق.
+ */
+export const actionablePunches = (states: AttendancePunchState[]) => {
+  if (states.length === 1) {
+    const [state] = states;
+    return { in: state.protected ? 0 : 1, out: state.stage === "open" || (state.stage === "complete" && !state.protected) ? 1 : 0 };
+  }
+  return {
+    in: states.filter((state) => state.stage === "none").length,
+    out: states.filter((state) => state.stage === "open" && !state.protected).length,
+  };
+};
+/** هل بقي إجراء متوقع: لموظف واحد ما لم يكتمل دخوله وخروجه، ولعدة موظفين ما يمكن حفظه فعلًا */
+export const hasPendingPunch = (states: AttendancePunchState[]) => {
+  if (states.length === 1) return states[0].stage !== "complete";
+  const counts = actionablePunches(states);
+  return counts.in + counts.out > 0;
+};
+/** الإجراء المقترح كما في سمارت: من له دخول بلا خروج فالتالي خروج، وإلا دخول */
+export const suggestedPunchKind = (states: AttendancePunchState[]): AttendancePunchKind => {
+  if (states.length === 1) return states[0].stage === "open" ? "out" : "in";
+  const counts = actionablePunches(states);
+  return counts.out > 0 && counts.out >= counts.in ? "out" : "in";
+};
+
+/**
+ * يسجّل دخولًا أو خروجًا بوقت واحد لتاريخ واحد (كسمارت):
+ * - الدخول: سجل جديد بالدخول وحده (الخروج يُسجَّل لاحقًا). السجل الموجود يُعدَّل دخوله لموظف واحد فقط ويبقى خروجه؛
+ *   لعدة موظفين تُضاف السجلات غير المسجلة فقط.
+ * - الخروج: على سجل اليوم الذي فيه دخول؛ لعدة موظفين لمن ليس له خروج فقط، ولموظف واحد يُعدَّل خروجه المسجل.
+ *   الخروج قبل وقت الدخول = وردية ليلية (حتى 16 ساعة)، والمساوي له مرفوض.
+ * - بصمة الجوال الموثّقة لا تُمس، إلا إكمال خروجها المنسي لموظف واحد (مع ملاحظة، كما يشترط الخادم).
+ * - التعديل بالمعرّف وبشرط updated_at كما قُرئ: لو بصم الموظف أثناء الحفظ لا يُستبدل.
+ * لموظف واحد تُعاد الحالات المرفوضة خطأً واضحًا بدل عدّها.
+ */
+export async function saveAttendancePunch(
+  targets: AttendancePunchTarget[],
+  date: string,
+  time: string,
+  kind: AttendancePunchKind,
+  reason: string,
+): Promise<AttendancePunchResult> {
+  const result: AttendancePunchResult = { saved: 0, completedCheckout: 0, skippedOwn: 0, skippedLocked: 0, skippedVerified: 0, skippedExisting: 0, skippedConcurrent: 0, skippedNoCheckIn: 0, skippedInvalidTime: 0, error: null };
+  const fail = (message: string): AttendancePunchResult => ({ ...result, error: new Error(message) });
+  const list = [...new Map(targets.map((target) => [String(target.emp_id ?? "").trim(), target] as const)).values()].filter((target) => String(target.emp_id ?? "").trim());
+  if (!list.length) return result;
+  const single = list.length === 1;
+  const punchTime = String(time ?? "").trim().slice(0, 5);
+  if (!PUNCH_TIME_PATTERN.test(punchTime)) return fail("حدد الوقت");
+  const futureError = manualAttendanceFutureError(date, "حاضر");
+  if (futureError) return fail(futureError);
+  const note = String(reason ?? "").trim();
+
+  const { blocks, error: blocksError } = await loadAttendanceWriteBlocks(list.map((target) => String(target.emp_id).trim()), date, date);
+  if (blocksError) return { ...result, error: blocksError };
+  const allowed = list.filter((target) => {
+    const empId = String(target.emp_id).trim();
+    if (blocks.own.has(empId)) { result.skippedOwn += 1; return false; }
+    if (blocks.locked.has(lockedKey(empId, date))) { result.skippedLocked += 1; return false; }
+    return true;
+  });
+  if (!allowed.length) return result;
+
+  const { states, error: statesError } = await loadAttendancePunchStates(allowed.map((target) => String(target.emp_id).trim()), date);
+  if (statesError) return { ...result, error: statesError };
+
+  const updatedAt = new Date().toISOString();
+  const toInsert: ManualAttendanceRow[] = [];
+  const toUpdate: { state: AttendancePunchState; payload: Record<string, unknown> }[] = [];
+  const toComplete: { state: AttendancePunchState; notes: string }[] = [];
+  for (const target of allowed) {
+    const empId = String(target.emp_id).trim();
+    const state = states.get(empId);
+    const exists = Boolean(state && state.stage !== "none" && state.id);
+    if (kind === "in") {
+      if (!state || !exists) {
+        toInsert.push({ emp_id: empId, emp_name: target.emp_name, department: target.department, date, check_in: punchTime, check_out: null, status: "حاضر", late_minutes: 0, notes: note || PUNCH_IN_NOTE, prepared_by: "الإدارة", entry_source: MANUAL_ATTENDANCE_SOURCE, location_verified: false, updated_at: updatedAt });
+        continue;
+      }
+      if (state.protected) {
+        if (single) return fail("سجل هذا اليوم بصمة موثّقة من بوابة الموظف؛ يُعدَّل دخولها من زر التعديل في جدول الأيام مع كتابة السبب");
+        result.skippedVerified += 1;
+        continue;
+      }
+      if (!single) { result.skippedExisting += 1; continue; }
+      const timeError = manualAttendanceTimeError(punchTime, state.checkOut, true);
+      if (timeError) return fail(timeError);
+      const status = KEPT_PUNCH_STATUSES.includes(state.status) ? state.status : "حاضر";
+      toUpdate.push({ state, payload: { check_in: punchTime, status, notes: note ? appendAttendanceNote(state.notes, note) : state.notes || PUNCH_IN_NOTE, prepared_by: "الإدارة", entry_source: MANUAL_ATTENDANCE_SOURCE, updated_at: updatedAt } });
+      continue;
+    }
+    // الخروج
+    if (!state || !exists || !state.checkIn) {
+      if (single) return fail("لا يوجد دخول مسجل لهذا الموظف في هذا اليوم؛ سجّل الدخول أولًا");
+      result.skippedNoCheckIn += 1;
+      continue;
+    }
+    if (state.checkOut && !single) { result.skippedExisting += 1; continue; }
+    const timeError = manualAttendanceTimeError(state.checkIn, punchTime, false);
+    if (timeError) {
+      if (single) return fail(timeError);
+      result.skippedInvalidTime += 1;
+      continue;
+    }
+    if (state.protected) {
+      if (single && !state.checkOut) {
+        // تُضاف دائمًا (ولو تكررت): الخادم يشترط ملاحظة جديدة لتعديل بصمة موثّقة
+        const reasonNote = `إكمال انصراف منسي: ${note || "من الإدارة"}`;
+        toComplete.push({ state, notes: state.notes ? `${state.notes} — ${reasonNote}` : reasonNote });
+        continue;
+      }
+      if (single) return fail("سجل هذا اليوم بصمة موثّقة من بوابة الموظف؛ يُعدَّل خروجها من زر التعديل في جدول الأيام مع كتابة السبب");
+      result.skippedVerified += 1;
+      continue;
+    }
+    // دخول أُضيف من هنا ثم خروجه: الملاحظة الثابتة تصبح «إضافة دخول وخروج» (تُترجم في الواجهة)
+    const outNotes = note ? appendAttendanceNote(state.notes, note) : state.notes === PUNCH_IN_NOTE ? PUNCH_IN_OUT_NOTE : state.notes || PUNCH_OUT_NOTE;
+    toUpdate.push({ state, payload: { check_out: punchTime, notes: outNotes, prepared_by: "الإدارة", entry_source: MANUAL_ATTENDANCE_SOURCE, updated_at: updatedAt } });
+  }
+
+  for (const part of chunk(toInsert, WRITE_CHUNK)) {
+    const { data, error } = await supabase.from("attendance").upsert(part, { onConflict: "emp_id,date", ignoreDuplicates: true }).select("id");
+    if (error) return { ...result, error };
+    const inserted = data?.length ?? 0;
+    result.saved += inserted;
+    result.skippedConcurrent += part.length - inserted;
+  }
+  // التعديل بالمعرّف وبشرط أنه لم يتغير منذ القراءة وما زال غير موثّق (لا شرط or مع select: PostgREST يرفضه)
+  for (const { state, payload } of toUpdate) {
+    const base = supabase.from("attendance").update(payload).eq("id", state.id).eq("location_verified", false).is("check_in_latitude", null).is("check_out_latitude", null);
+    const guarded = state.updatedAt ? base.eq("updated_at", state.updatedAt) : base.is("updated_at", null);
+    const { data, error } = await guarded.select("id");
+    if (error) return { ...result, error };
+    const updated = data?.length ?? 0;
+    result.saved += updated;
+    if (!updated) result.skippedConcurrent += 1;
+  }
+  // إكمال الخروج المنسي لبصمة الجوال: الخروج والملاحظة فقط، والسجل ما زال بلا خروج
+  for (const { state, notes } of toComplete) {
+    const pending = supabase.from("attendance").update({ check_out: punchTime, notes, updated_at: updatedAt }).eq("id", state.id);
+    const guarded = state.updatedAt ? pending.eq("updated_at", state.updatedAt) : pending.is("updated_at", null);
+    const { data, error } = await (state.checkOutNull ? guarded.is("check_out", null) : guarded.eq("check_out", "")).select("id");
+    if (error) return { ...result, error };
+    const updated = data?.length ?? 0;
+    result.saved += updated;
+    result.completedCheckout += updated;
+    if (!updated) result.skippedConcurrent += 1;
+  }
+  return result;
+}
+
+/** نص نتيجة الدخول/الخروج: نتيجة الحفظ العامة + من تُرك بلا دخول أو بوقت غير صالح */
+export const attendancePunchResultText = (result: AttendancePunchResult, t: (text: string) => string, formatNumber: (value: number) => string) => {
+  const parts = [manualAttendanceResultText(result, t, formatNumber)];
+  if (result.skippedNoCheckIn) parts.push(`${t("وتُرك")} ${formatNumber(result.skippedNoCheckIn)} ${t("موظف لا دخول له في هذا اليوم")}`);
+  if (result.skippedInvalidTime) parts.push(`${t("وتُرك")} ${formatNumber(result.skippedInvalidTime)} ${t("موظف وقت خروجه لا يطابق وقت دخوله (يساويه أو وردية أطول من 16 ساعة)")}`);
   return parts.join(currentLocale() === "en" ? ", " : "، ");
 };
 

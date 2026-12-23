@@ -7,12 +7,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/lib/supabaseClient";
 import { exportReportExcel, type ReportColumn } from "@/lib/reportExport";
-import { daysInclusive, eachDate, monthRange, riyadhMonth, riyadhToday } from "@/lib/hrDates";
+import { daysInclusive, eachDate, monthRange, riyadhMonth, riyadhNowTime, riyadhToday } from "@/lib/hrDates";
 import { ACTIVE_EMPLOYEE_STATUSES, isApprovedStatus, isRejectedStatus } from "@/lib/hrStatus";
 import { fetchAllRows } from "@/lib/fetchAll";
 import { hrRequestErrorText } from "@/lib/hrErrors";
 import { canManagePerm, readUserSession } from "@/lib/authSession";
 import { useRolePermissions } from "@/hooks/useRolePermissions";
+import { attendancePunchResultText, hasPendingPunch, loadAttendancePunchStates, saveAttendancePunch, suggestedPunchKind, type AttendancePunchKind, type AttendancePunchState } from "@/lib/attendanceManual";
 import { MANUAL_ATTENDANCE_SOURCE, OWN_ATTENDANCE_NOTE, PROTECTED_ATTENDANCE_FILTER, VERIFIED_ATTENDANCE_SOURCE, approvedLeaveDatesByEmployee, isProtectedAttendance, localizeAttendanceNote, employeeHolidayScope, loadApprovedLeaves, loadAttendanceWriteBlocks, loadOfficialHolidays, lockedKey, manualAttendanceDatesFor, manualAttendanceFutureError, manualAttendanceResultText, manualAttendanceTimeError, officialHolidayDates, permissionHoursFromDetails, saveManualAttendance, scheduleWorkDates, splitOwnEmployees, type ManualAttendanceRow } from "@/lib/attendanceManual";
 import { classifyAttendanceDay, type DayCategory, type DayClassification } from "@/lib/attendanceRules";
 import { WEEKDAY_LABELS, earlyLeaveMinutesFor, effectiveLateMinutes, isScheduledWorkDay, loadWorkSchedules, requiredDailyMinutes, scheduleForEmployee, timelessFullDay, workedSecondsFor, type WorkSchedule } from "@/lib/workSchedule";
@@ -199,8 +200,15 @@ export default function HRAttendanceCalculate() {
   const [actionDate, setActionDate] = useState(initialRange.from);
   const [actionDateFrom, setActionDateFrom] = useState(initialRange.from);
   const [actionDateTo, setActionDateTo] = useState(initialRange.to);
-  const [actionCheckIn, setActionCheckIn] = useState("08:00");
-  const [actionCheckOut, setActionCheckOut] = useState("17:00");
+  // HR-36 (كسمارت): وقت واحد وتحته اختيار دخول أو خروج، مع حالة اليوم الحالية والإجراء التالي المقترح
+  const [actionTime, setActionTime] = useState("08:00");
+  const [punchKind, setPunchKind] = useState<AttendancePunchKind>("in");
+  const [punchStates, setPunchStates] = useState<AttendancePunchState[] | null>(null);
+  const [punchStatesError, setPunchStatesError] = useState("");
+  const [punchStatesReload, setPunchStatesReload] = useState(0);
+  const punchStatesSeq = useRef(0);
+  // اختيار المستخدم دخول/خروج لا يُستبدل بالاقتراح بعد أن يغيّره بنفسه (حتى يتغير التاريخ أو الموظفون)
+  const punchKindTouched = useRef(false);
   const [actionHours, setActionHours] = useState("1");
   const [actionReason, setActionReason] = useState("");
   const [actionSaving, setActionSaving] = useState(false);
@@ -480,11 +488,53 @@ export default function HRAttendanceCalculate() {
     return allSelectableSelected ? current.filter((id) => !selectableIds.includes(id)) : [...new Set([...current, ...selectableIds])];
   });
   const actionEmployees = employees.filter((employee) => selectedEmployeeIds.includes(employee.id));
+  // HR-36: حالة يوم الموظفين المختارين (من الخادم) والإجراء التالي المقترح، كما في سمارت
+  const punchEmpKey = attendanceAction === "punch" ? [...new Set(actionEmployees.map((employee) => employee.empId.trim()).filter(Boolean))].sort().join("|") : "";
+  useEffect(() => {
+    // كل تغيير يُبطل أي قراءة سابقة ما زالت جارية
+    const seq = ++punchStatesSeq.current;
+    setPunchStates(null);
+    setPunchStatesError("");
+    if (attendanceAction !== "punch" || !punchEmpKey || !actionDate) return;
+    void loadAttendancePunchStates(punchEmpKey.split("|"), actionDate).then(({ states, error: statesError }) => {
+      if (seq !== punchStatesSeq.current) return;
+      if (statesError) { setPunchStatesError(hrRequestErrorText(statesError, t("تعذر قراءة حالة الحضور"))); return; }
+      const list = [...states.values()];
+      setPunchStates(list);
+      if (!punchKindTouched.current) setPunchKind(suggestedPunchKind(list));
+    });
+  }, [attendanceAction, punchEmpKey, actionDate, punchStatesReload, locale]);
+  // تغيير التاريخ أو الموظفين يعيد الاقتراح كما في سمارت
+  useEffect(() => { punchKindTouched.current = false; }, [punchEmpKey, actionDate]);
+  const punchSummary = punchStates ? {
+    none: punchStates.filter((state) => state.stage === "none").length,
+    noTimes: punchStates.filter((state) => state.stage === "no-times").length,
+    open: punchStates.filter((state) => state.stage === "open").length,
+    complete: punchStates.filter((state) => state.stage === "complete").length,
+    verified: punchStates.filter((state) => state.protected).length,
+  } : null;
+  const singlePunchState = punchStates && punchStates.length === 1 ? punchStates[0] : null;
+  const punchKindLabel = (kind: AttendancePunchKind) => t(kind === "in" ? "دخول" : "خروج");
+  const punchStateText = (state: AttendancePunchState) => {
+    if (state.stage === "none") return t("لا يوجد تسجيل لهذا الموظف في هذا اليوم.");
+    if (state.stage === "no-times") return `${t("اليوم مسجل بحالة")} ${locale === "en" ? `“${t(state.status || "حاضر")}”` : `«${state.status || "حاضر"}»`} ${t("بلا وقت دخول.")}`;
+    if (state.stage === "open") return `${t("آخر إجراء كان دخول في")} ${state.checkIn.slice(0, 5)} ${t("بتاريخ")} ${actionDate}.`;
+    return `${t("مسجل دخول")} ${state.checkIn.slice(0, 5)} ${t("وخروج")} ${state.checkOut.slice(0, 5)} ${t(state.protected ? "في هذا اليوم." : "في هذا اليوم؛ الحفظ يعدّل الوقت المختار.")}`;
+  };
+  const punchVerifiedText = (state: AttendancePunchState) => state.protected
+    ? ` ${t(state.stage === "open" ? "بصمة جوال موثّقة: يُكمَل خروجها المنسي فقط، وتعديل دخولها من زر التعديل في جدول الأيام." : "بصمة جوال موثّقة: تُعدَّل من زر التعديل في جدول الأيام مع كتابة السبب.")}`
+    : "";
+  const punchStatesLoading = attendanceAction === "punch" && !punchStates && !punchStatesError;
   const rangeActions: AttendanceAction[] = ["bulk", "clear-punches", "delete-bulk", "overtime"];
   // الساعات الإضافية لا تُسجَّل لأيام بعد اليوم: آخر تاريخ يُختار هو اليوم (أو أول يوم معروض إن بدأت الفترة بعده)
   const rangeMaxDate = attendanceAction === "overtime" && dateTo > riyadhToday() ? (riyadhToday() < dateFrom ? dateFrom : riyadhToday()) : dateTo;
   const openAttendanceAction = (action: AttendanceAction) => {
     setAttendanceAction(action);
+    if (action === "punch") {
+      setActionTime(riyadhNowTime());
+      setPunchKind("in");
+      punchKindTouched.current = false;
+    }
     setActionDate(dateFrom);
     setActionDateFrom(dateFrom);
     // التحضير لا يقبل أيامًا بعد اليوم: الافتراضي حتى اليوم إن كانت الفترة تمتد بعده
@@ -520,32 +570,33 @@ export default function HRAttendanceCalculate() {
       const empIds = attendanceTargets.map((employee) => employee.empId);
       const updatedAt = new Date().toISOString();
       const nameList = (list: Employee[]) => `${list.slice(0, NAME_LIST_LIMIT).map((employee) => employee.name).join(listSeparator)}${list.length > NAME_LIST_LIMIT ? "…" : ""}`;
-      if (attendanceAction === "punch" || attendanceAction === "bulk") {
-        let rows: ManualAttendanceRow[];
-        let overwriteExisting = false;
-        if (attendanceAction === "punch") {
-          const timeError = manualAttendanceTimeError(actionCheckIn, actionCheckOut, true);
-          if (timeError) throw new Error(t(timeError));
-          const futureError = manualAttendanceFutureError(actionDate, "حاضر");
-          if (futureError) throw new Error(t(futureError));
-          rows = attendanceTargets.map((employee) => ({ emp_id: employee.empId, emp_name: employee.storedName, department: employee.attendanceDepartment, date: actionDate, check_in: actionCheckIn, check_out: actionCheckOut || null, status: "حاضر", late_minutes: 0, notes: actionReason || "إضافة دخول وخروج من حساب الدوام", prepared_by: "الإدارة", updated_at: updatedAt }));
-          // التعديل الصريح لموظف واحد يحدّث سجله غير الموثّق؛ لعدة موظفين تُضاف السجلات الناقصة فقط
-          overwriteExisting = attendanceTargets.length === 1;
-        } else {
-          // التحضير لعدة أيام يقتصر على أيام عمل كل موظف حسب جدول دوامه، ويضيف الأيام غير المسجلة فقط
-          const datesByEmployee = attendanceTargets.map((employee) => ({ employee, dates: manualAttendanceDatesFor(actionDateFrom, actionDateTo, employee.schedule) }));
-          const allDates = [...new Set(datesByEmployee.flatMap((item) => item.dates))].sort();
-          if (!allDates.length) throw new Error(t("لا توجد أيام عمل في الفترة المحددة حسب جداول دوام الموظفين المختارين"));
-          const futureError = manualAttendanceFutureError(allDates[allDates.length - 1], "حاضر");
-          if (futureError) throw new Error(t(futureError));
-          rows = datesByEmployee.flatMap(({ employee, dates }) => {
-            const off = offDatesFor(employee);
-            return dates.filter((date) => !off.has(date)).map((date) => ({ emp_id: employee.empId, emp_name: employee.storedName, department: employee.attendanceDepartment, date, check_in: null, check_out: null, status: "حاضر", late_minutes: 0, notes: actionReason || "تحضير متعدد من حساب الدوام", prepared_by: "الإدارة", updated_at: updatedAt }));
-          });
-          if (!rows.length) throw new Error(t("كل أيام العمل المحددة عطل رسمية أو إجازات معتمدة للموظفين المختارين"));
+      if (attendanceAction === "punch") {
+        // HR-36: دخول أو خروج بوقت واحد (كسمارت)؛ القواعد في saveAttendancePunch
+        if (!actionTime) throw new Error(t("حدد الوقت"));
+        const futureError = manualAttendanceFutureError(actionDate, "حاضر");
+        if (futureError) throw new Error(t(futureError));
+        const result = await saveAttendancePunch(attendanceTargets.map((employee) => ({ emp_id: employee.empId, emp_name: employee.storedName, department: employee.attendanceDepartment })), actionDate, actionTime, punchKind, actionReason.trim());
+        changed = result.saved > 0;
+        if (changed) setPunchStatesReload((value) => value + 1);
+        if (result.error) {
+          message = `${hrRequestErrorText(result.error, t("تعذر حفظ التحضير"))}${result.saved ? ` — ${attendancePunchResultText(result, t, formatNumber)} ${t("قبل حدوث الخطأ")}` : ""}`;
+          return;
         }
+        message = `${punchKindLabel(punchKind)} ${actionTime} — ${attendancePunchResultText(result, t, formatNumber)}${ownNote}`;
+      } else if (attendanceAction === "bulk") {
+        // التحضير لعدة أيام يقتصر على أيام عمل كل موظف حسب جدول دوامه، ويضيف الأيام غير المسجلة فقط
+        const datesByEmployee = attendanceTargets.map((employee) => ({ employee, dates: manualAttendanceDatesFor(actionDateFrom, actionDateTo, employee.schedule) }));
+        const allDates = [...new Set(datesByEmployee.flatMap((item) => item.dates))].sort();
+        if (!allDates.length) throw new Error(t("لا توجد أيام عمل في الفترة المحددة حسب جداول دوام الموظفين المختارين"));
+        const futureError = manualAttendanceFutureError(allDates[allDates.length - 1], "حاضر");
+        if (futureError) throw new Error(t(futureError));
+        const rows: ManualAttendanceRow[] = datesByEmployee.flatMap(({ employee, dates }) => {
+          const off = offDatesFor(employee);
+          return dates.filter((date) => !off.has(date)).map((date) => ({ emp_id: employee.empId, emp_name: employee.storedName, department: employee.attendanceDepartment, date, check_in: null, check_out: null, status: "حاضر", late_minutes: 0, notes: actionReason || "تحضير متعدد من حساب الدوام", prepared_by: "الإدارة", updated_at: updatedAt }));
+        });
+        if (!rows.length) throw new Error(t("كل أيام العمل المحددة عطل رسمية أو إجازات معتمدة للموظفين المختارين"));
         // يتخطى بصمات الموظفين الموثّقة جغرافيًا ويكتب الباقي كتحضير إداري
-        const result = await saveManualAttendance(rows, { overwriteExisting });
+        const result = await saveManualAttendance(rows, { overwriteExisting: false });
         changed = result.saved > 0;
         if (result.error) {
           message = `${hrRequestErrorText(result.error, t("تعذر حفظ التحضير"))}${result.saved ? ` — ${manualAttendanceResultText(result, t, formatNumber)} ${t("قبل حدوث الخطأ")}` : ""}`;
@@ -939,16 +990,33 @@ export default function HRAttendanceCalculate() {
             <label className="space-y-1 text-xs font-medium text-slate-600"><span className="block">{t("من تاريخ")}</span><Input type="date" min={dateFrom} max={rangeMaxDate} value={actionDateFrom} onChange={(event) => setActionDateFrom(event.target.value)} /></label>
             <label className="space-y-1 text-xs font-medium text-slate-600"><span className="block">{t("إلى تاريخ")}</span><Input type="date" min={actionDateFrom || dateFrom} max={rangeMaxDate} value={actionDateTo} onChange={(event) => setActionDateTo(event.target.value)} /></label>
           </> : <label className="space-y-1 text-xs font-medium text-slate-600"><span className="block">{t("التاريخ")}</span><Input type="date" min={dateFrom} max={dateTo} value={actionDate} onChange={(event) => setActionDate(event.target.value)} /></label>}
-          {attendanceAction === "punch" && <><label className="space-y-1 text-xs font-medium text-slate-600"><span className="block">{t("وقت الدخول")}</span><Input type="time" value={actionCheckIn} onChange={(event) => setActionCheckIn(event.target.value)} /></label><label className="space-y-1 text-xs font-medium text-slate-600"><span className="block">{t("وقت الخروج")}</span><Input type="time" value={actionCheckOut} onChange={(event) => setActionCheckOut(event.target.value)} /></label></>}
+          {attendanceAction === "punch" && <label className="space-y-1 text-xs font-medium text-slate-600"><span className="block">{t("الوقت")}</span><Input type="time" value={actionTime} onChange={(event) => setActionTime(event.target.value)} /></label>}
           {(attendanceAction === "overtime" || attendanceAction === "permission") && <label className="space-y-1 text-xs font-medium text-slate-600"><span className="block">{attendanceAction === "overtime" && actionDateFrom < actionDateTo ? `${t("مجموع ساعات الفترة")} (${formatNumber(daysInclusive(actionDateFrom, actionDateTo))} ${t("يوم")})` : t("عدد الساعات")}</span><Input type="number" min="0.25" step="0.25" value={actionHours} onChange={(event) => setActionHours(event.target.value)} /></label>}
           {attendanceAction !== "delete-bulk" && <label className="space-y-1 text-xs font-medium text-slate-600"><span className="block">{t("السبب / الملاحظات")}</span><Input value={actionReason} onChange={(event) => setActionReason(event.target.value)} /></label>}
         </div>
+        {attendanceAction === "punch" && <div className="mt-3 space-y-3">
+          <fieldset className="space-y-1">
+            <legend className="text-xs font-medium text-slate-600">{t("دخول/خروج")}</legend>
+            <div className="flex flex-wrap gap-4 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm">
+              {(["in", "out"] as AttendancePunchKind[]).map((kind) => <label key={kind} className="flex cursor-pointer items-center gap-2"><input type="radio" name="attendance-punch-kind" value={kind} checked={punchKind === kind} onChange={() => { punchKindTouched.current = true; setPunchKind(kind); }} className="h-4 w-4 accent-[#075f94]" />{punchKindLabel(kind)}</label>)}
+            </div>
+          </fieldset>
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-slate-600">{t("حالة الحضور الحالية")}</p>
+            {punchStatesError ? <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{punchStatesError} <button type="button" onClick={() => setPunchStatesReload((value) => value + 1)} className="font-semibold underline">{t("إعادة المحاولة")}</button></p>
+              : !punchStates ? <p className="rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-500">{t("جاري قراءة حالة الحضور...")}</p>
+              : <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                <span>{singlePunchState ? `${punchStateText(singlePunchState)}${punchVerifiedText(singlePunchState)}` : punchSummary ? `${t("من الموظفين المحددين")}: ${formatNumber(punchSummary.none)} ${t("بلا تسجيل")}${punchSummary.noTimes ? `${listSeparator}${formatNumber(punchSummary.noTimes)} ${t("مسجل بلا وقت دخول (يُعدَّل لموظف واحد فقط)")}` : ""}${listSeparator}${formatNumber(punchSummary.open)} ${t("لديهم دخول بلا خروج")}${listSeparator}${formatNumber(punchSummary.complete)} ${t("مكتمل الدخول والخروج")}${punchSummary.verified ? ` (${t("منهم")} ${formatNumber(punchSummary.verified)} ${t("بصمة جوال موثّقة لا تُمس")})` : ""}.` : ""}{hasPendingPunch(punchStates) ? ` ${t("الإجراء التالي يجب أن يكون")}` : ""}</span>
+                {hasPendingPunch(punchStates) && <span className="rounded bg-emerald-600 px-2 py-0.5 font-semibold text-white">{punchKindLabel(suggestedPunchKind(punchStates))}</span>}
+              </div>}
+          </div>
+        </div>}
         <p className="mt-3 text-xs text-slate-600">{rangeActions.includes(attendanceAction) ? `${t("سيتم التطبيق على الموظفين المحددين خلال الفترة")}: ${actionDateFrom} — ${actionDateTo}` : `${t("سيتم التطبيق على الموظفين المحددين")}: ${formatNumber(actionEmployees.length)}`}</p>
         {(attendanceAction === "clear-punches" || attendanceAction === "delete-bulk") && <p className="mt-2 text-xs font-semibold text-red-700">{attendanceAction === "delete-bulk" ? t("سيتم حذف سجلات التحضير الإداري فقط ولن تُحذف بصمات الموظفين الجغرافية؛ أي سجل آخر يُحذف من جدول الأيام بزر «حذف» مع كتابة السبب") : t("سيتم مسح وقت الدخول والخروج من سجلات الحضور (حاضر/متأخر) في أيام عمل كل موظف حسب جدول دوامه فقط، وتتحول حالة اليوم إلى غائب فيُخصم من الراتب؛ لا تُمس أيام الراحة ولا العطل الرسمية ولا الإجازات المعتمدة ولا سجلات الإجازة والمأمورية والعمل عن بعد، ولا بصمات الموظفين الموثّقة من البوابة")}</p>}
-        {(attendanceAction === "punch" || attendanceAction === "bulk") && <p className="mt-2 text-xs text-slate-600">{t(attendanceAction === "bulk" ? "تُحضَّر أيام عمل كل موظف حسب جدول دوامه فقط (تُستثنى أيام راحته والعطل الرسمية وإجازاته المعتمدة؛ اليوم الواحد يُقبل كما هو)، وتُضاف الأيام غير المسجلة فقط: لا يُعدَّل أي سجل موجود ولا تُستبدل بصمات الموظفين الموثّقة من بوابة الموظف" : "لن تُستبدل بصمات الموظفين الموثّقة من بوابة الموظف؛ يُحدَّث السجل الموجود عند اختيار موظف واحد فقط، ولعدة موظفين تُضاف السجلات غير المسجلة فقط. وقت انصراف قبل وقت الحضور يُعد وردية ليلية")}</p>}
+        {(attendanceAction === "punch" || attendanceAction === "bulk") && <p className="mt-2 text-xs text-slate-600">{t(attendanceAction === "bulk" ? "تُحضَّر أيام عمل كل موظف حسب جدول دوامه فقط (تُستثنى أيام راحته والعطل الرسمية وإجازاته المعتمدة؛ اليوم الواحد يُقبل كما هو)، وتُضاف الأيام غير المسجلة فقط: لا يُعدَّل أي سجل موجود ولا تُستبدل بصمات الموظفين الموثّقة من بوابة الموظف" : punchKind === "in" ? "الدخول يُسجَّل وحده ويُضاف الخروج لاحقًا باختيار «خروج». لموظف واحد يُعدَّل دخوله المسجل ويبقى خروجه، ولعدة موظفين يُضاف الدخول لمن لا تسجيل له في هذا اليوم فقط. لا تُستبدل بصمات الموظفين الموثّقة من بوابة الموظف" : "الخروج يُسجَّل على سجل يوم الدخول: لعدة موظفين لمن له دخول بلا خروج فقط، ولموظف واحد يُعدَّل خروجه المسجل. خروج قبل وقت الدخول يُعد وردية ليلية (حتى 16 ساعة). بصمة الجوال الموثّقة يُكمَل خروجها المنسي لموظف واحد فقط")}</p>}
         {attendanceAction === "overtime" && <p className="mt-2 text-xs font-medium text-slate-700">{t("عدد الساعات هو مجموع ساعات الفترة كلها (نفس التاريخ في «من» و«إلى» = يوم واحد). الفترة داخل شهر واحد وتدخل راتب ذلك الشهر مباشرة، ولا يُحسب يوم مرتين")}</p>}
         {attendanceAction === "overtime" && <p className="mt-2 text-xs text-slate-600">{t("المبلغ = الساعات × الراتب الأساسي ÷ 30 ÷ ساعات العمل اليومية × 1.5 (إعداد الشركة كما في سمارت)؛ ساعات العمل اليومية من جدول دوام الموظف، وإلا من ملفه. يُتخطى من لم يُسجَّل راتبه الأساسي ومن لديه ساعات إضافية مسجلة في أيام الفترة")}</p>}
-        <div className="mt-4 flex gap-2"><Button type="button" size="sm" onClick={() => void saveAttendanceAction()} disabled={actionSaving}>{actionSaving ? t("جاري الحفظ...") : t("تأكيد العملية")}</Button><Button type="button" variant="outline" size="sm" onClick={() => setAttendanceAction(null)} disabled={actionSaving}>{t("إلغاء")}</Button></div>
+        <div className="mt-4 flex gap-2"><Button type="button" size="sm" onClick={() => void saveAttendanceAction()} disabled={actionSaving || punchStatesLoading || (attendanceAction === "punch" && Boolean(punchStatesError))}>{actionSaving ? t("جاري الحفظ...") : t("تأكيد العملية")}</Button><Button type="button" variant="outline" size="sm" onClick={() => setAttendanceAction(null)} disabled={actionSaving}>{t("إلغاء")}</Button></div>
       </div>}
       {actionMessage && <p className="mt-3 text-sm text-slate-700">{actionMessage}</p>}
     </section>}

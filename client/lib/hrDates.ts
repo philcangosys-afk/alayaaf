@@ -9,6 +9,13 @@ export const riyadhToday = (): string => {
   return `${part("year")}-${part("month")}-${part("day")}`;
 };
 
+/** الوقت الحالي في الرياض "HH:MM" بنظام 24 ساعة وأرقام إنجليزية */
+export const riyadhNowTime = (): string => {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Riyadh", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "00";
+  return `${part("hour")}:${part("minute")}`;
+};
+
 /** الشهر الحالي في الرياض "YYYY-MM" */
 export const riyadhMonth = (): string => riyadhToday().slice(0, 7);
 
