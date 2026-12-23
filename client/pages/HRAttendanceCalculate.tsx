@@ -535,10 +535,11 @@ export default function HRAttendanceCalculate() {
       setPunchKind("in");
       punchKindTouched.current = false;
     }
-    setActionDate(dateFrom);
-    setActionDateFrom(dateFrom);
     // التحضير لا يقبل أيامًا بعد اليوم: الافتراضي حتى اليوم إن كانت الفترة تمتد بعده
     const today = riyadhToday();
+    // دخول/خروج كسمارت: الافتراضي اليوم إن كان داخل الفترة المعروضة، وإلا أول يوم فيها
+    setActionDate(action === "punch" && today >= dateFrom && today <= dateTo ? today : dateFrom);
+    setActionDateFrom(dateFrom);
     setActionDateTo((action === "bulk" || action === "clear-punches") && dateTo > today ? (today < dateFrom ? dateFrom : today) : dateTo);
     // الساعات الإضافية: الافتراضي يوم واحد (أول يوم معروض) كما كان؛ للفترة يُغيَّر «إلى تاريخ»
     if (action === "overtime") setActionDateTo(dateFrom);
