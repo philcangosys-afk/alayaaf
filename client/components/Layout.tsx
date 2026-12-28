@@ -51,6 +51,10 @@ import {
   permissionForMainPath,
   permissionForMainSubPath,
   permissionForHRPath,
+  isPosPath,
+  permissionForPosPath,
+  posAccessAllowed,
+  posPermissionLevel,
 } from "@/lib/authSession";
 import { useRolePermissions } from "@/hooks/useRolePermissions";
 import ReadOnlyBoundary from "@/components/permissions/ReadOnlyBoundary";
@@ -74,6 +78,12 @@ const navSubMenus: Record<
     { label: "فواتير المبيعات", href: "/sales/invoices" },
     { label: "إشعار دائن", href: "/sales/credit-note" },
     { label: "إشعار تسليم", href: "/inventory/delivery-notes" },
+    // POS-01: نقاط البيع
+    { label: "نقاط البيع", href: "#pos", isHeader: true },
+    { label: "شاشة البيع", href: "/sales/pos/sell" },
+    { label: "الجلسات", href: "/sales/pos/sessions" },
+    { label: "الأجهزة", href: "/sales/pos" },
+    { label: "إعدادات نقاط البيع", href: "/sales/pos/settings" },
   ],
   "/purchases": [
     { label: "فواتير المشتريات", href: "/purchases/invoices" },
@@ -1058,6 +1068,8 @@ function MainSidebar({
   const navItems = useMemo(() => {
     return allNavItems.filter((item) => {
       const key = permissionForMainPath(item.href);
+      // المبيعات تظهر أيضًا لمن يملك نقاط البيع وحدها (الكاشير)
+      if (item.href === "/sales" && posAccessAllowed(livePerms)) return true;
       return key === null || checkPerm(livePerms, key);
     });
   }, [livePerms]);
@@ -1169,8 +1181,10 @@ function MainSidebar({
           const isExpanded = expandedMenu === item.href && item.hasSubmenu;
           const subItems = navSubMenus[item.href]?.filter(
             (subItem) =>
-              subItem.isHeader ||
-              checkPerm(livePerms, ...permissionForMainSubPath(subItem.href)),
+              (subItem.isHeader && (subItem.href !== "#pos" || posAccessAllowed(livePerms))) ||
+              (!subItem.isHeader && (isPosPath(subItem.href)
+                ? posPermissionLevel(livePerms, permissionForPosPath(subItem.href)) !== "none"
+                : checkPerm(livePerms, ...permissionForMainSubPath(subItem.href)))),
           );
           const colors = itemColors[item.href] || itemColors["/"];
 
@@ -1412,9 +1426,11 @@ export default function Layout({ children }: LayoutProps) {
   const currentPermissionKeys = isHRSection
     ? permissionForHRPath(location.pathname)
     : permissionForMainSubPath(location.pathname);
-  const readOnly =
-    checkPerm(livePerms, ...currentPermissionKeys) &&
-    !canManagePerm(livePerms, ...currentPermissionKeys);
+  // نقاط البيع: «قراءة» تمنح الميزة نفسها (البيع والمرتجع...)، فلا قراءة فقط إلا في الإعدادات لمن لا يدير الأجهزة
+  const readOnly = isPosPath(location.pathname)
+    ? location.pathname.startsWith("/sales/pos/settings") && posPermissionLevel(livePerms, ["pos.devices"]) === "read"
+    : checkPerm(livePerms, ...currentPermissionKeys) &&
+      !canManagePerm(livePerms, ...currentPermissionKeys);
 
   return (
     <div

@@ -177,6 +177,50 @@ export function permissionForMainSubPath(path: string): string[] {
   return match ? [match[1], match[2]] : [permissionForMainPath(path) ?? ""];
 }
 
+/** POS-01: نقاط البيع تحت المبيعات (/sales/pos...) */
+export const isPosPath = (path: string) => path === "/sales/pos" || path.startsWith("/sales/pos/");
+
+/** مفاتيح صفحة نقاط البيع (أي مفتاح يمنح، كما في الخادم pos_require)؛ تُقرأ بـ posPermissionLevel */
+export function permissionForPosPath(path: string): string[] {
+  if (path.startsWith("/sales/pos/sell")) return ["pos.sell"];
+  if (path.startsWith("/sales/pos/sessions")) return ["pos.sell", "pos.sessions"];
+  if (path.startsWith("/sales/pos/settings")) return ["pos.devices"];
+  // الأجهزة: للبائع ومن يدير الأجهزة أو الجلسات
+  return ["pos.sell", "pos.devices", "pos.sessions"];
+}
+
+const POS_LEVEL_RANK = { none: 0, read: 1, manage: 2 } as const;
+const posLevelOf = (value: PermissionLevel | undefined): "none" | "read" | "manage" =>
+  value === true || value === "manage" ? "manage" : value === "read" ? "read" : "none";
+
+/** مفاتيح العرض: قراءة المبيعات تكفي لها. غيرها عمليات (بيع ومرتجع ونقد وخصم وتغيير سعر) تحتاج إدارة المبيعات */
+const POS_VIEW_KEYS = new Set(["pos.sessions", "pos.devices"]);
+
+/**
+ * أعلى مستوى بين مفاتيح نقاط البيع، كما في الخادم pos_can: المفتاح المحدد في الدور يحسم ولو «بلا وصول»،
+ * وغير المحدد يسري عليه مستوى قسم المبيعات (module.sales): الإدارة لكل شيء (والخصم حتى الحد)، والقراءة لعرض الجلسات والأجهزة فقط.
+ */
+export function posPermissionLevel(liveMap: PermissionMap, keys: readonly string[]): "none" | "read" | "manage" {
+  if (liveMap["*"] === true || liveMap["*"] === "manage") return "manage";
+  let best: "none" | "read" | "manage" = "none";
+  for (const key of keys) {
+    let level: "none" | "read" | "manage";
+    if (Object.prototype.hasOwnProperty.call(liveMap, key)) {
+      level = posLevelOf(liveMap[key]);
+    } else {
+      const sales = posLevelOf(liveMap["module.sales"]);
+      level = sales === "read" && !POS_VIEW_KEYS.has(key) ? "none" : key === "pos.discount" && sales === "manage" ? "read" : sales;
+    }
+    if (POS_LEVEL_RANK[level] > POS_LEVEL_RANK[best]) best = level;
+  }
+  return best;
+}
+
+/** قائمة نقاط البيع: لمن يملك البيع أو الأجهزة أو الجلسات */
+export function posAccessAllowed(liveMap: PermissionMap): boolean {
+  return posPermissionLevel(liveMap, ["pos.sell", "pos.devices", "pos.sessions"]) !== "none";
+}
+
 export function permissionForHRPath(path: string): string[] {
   if (path === "/hr" || path === "/hr/dashboard") return ["module.hr"];
   // سجل النشاط: لمن يملك سجل المستخدمين (users.audit) أو إدارة الموظفين، كما تسمح قاعدة البيانات

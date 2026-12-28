@@ -23,6 +23,11 @@ const MODULE_TREE: ModuleNode[] = [
     { key: "sales.quotations", label: "عروض الأسعار" }, { key: "sales.orders", label: "أوامر البيع" },
     { key: "sales.invoices", label: "فواتير المبيعات" }, { key: "sales.credit_notes", label: "الإشعارات الدائنة" },
     { key: "sales.delivery_notes", label: "إشعارات التسليم" }, { key: "sales.receipts", label: "سندات القبض والصرف" },
+    // POS-01: نقاط البيع (غير المحدد يتبع مستوى المبيعات)
+    { key: "pos.sell", label: "نقاط البيع: شاشة البيع" }, { key: "pos.returns", label: "نقاط البيع: المرتجع" },
+    { key: "pos.cash", label: "نقاط البيع: عمليات النقد" }, { key: "pos.discount", label: "نقاط البيع: الخصم (قراءة حتى الحد، إدارة بلا حد)" },
+    { key: "pos.price_change", label: "نقاط البيع: تغيير السعر" }, { key: "pos.sessions", label: "نقاط البيع: الجلسات (إدارة: إغلاق جلسات غيره)" },
+    { key: "pos.devices", label: "نقاط البيع: الأجهزة والإعدادات" },
   ] },
   { key: "module.purchases", label: "المشتريات", children: [
     { key: "purchases.invoices", label: "فواتير المشتريات" }, { key: "purchases.cash_expenses", label: "المصروفات النقدية" },

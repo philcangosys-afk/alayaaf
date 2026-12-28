@@ -15,6 +15,11 @@ import Quotations from "./pages/Quotations";
 import SalesOrders from "./pages/SalesOrders";
 import SalesInvoices from "./pages/SalesInvoices";
 import SalesCreditNote from "./pages/SalesCreditNote";
+import PosDevices from "./pages/pos/PosDevices";
+import PosSell from "./pages/pos/PosSell";
+import PosSessions from "./pages/pos/PosSessions";
+import PosSessionDetails from "./pages/pos/PosSessionDetails";
+import PosSettings from "./pages/pos/PosSettings";
 import Purchases from "./pages/Purchases";
 import PurchaseOrders from "./pages/PurchaseOrders";
 import PurchaseInvoices from "./pages/PurchaseInvoices";
@@ -175,6 +180,12 @@ const App = () => (
           <Route path="/sales/orders" element={<SalesOrders />} />
           <Route path="/sales/invoices" element={<SalesInvoices />} />
           <Route path="/sales/credit-note" element={<SalesCreditNote />} />
+          {/* POS-01: نقاط البيع تحت المبيعات (شاشة البيع بملء الشاشة) */}
+          <Route path="/sales/pos" element={<PosDevices />} />
+          <Route path="/sales/pos/sell" element={<PosSell />} />
+          <Route path="/sales/pos/sessions" element={<PosSessions />} />
+          <Route path="/sales/pos/sessions/:id" element={<PosSessionDetails />} />
+          <Route path="/sales/pos/settings" element={<PosSettings />} />
           {/* إشعار التسليم الفعلي هو سند الصرف في المخزون (يخصم الكمية ويقيّد التكلفة)؛ الصفحة القديمة كانت تحفظ في المتصفح فقط */}
           <Route path="/sales/delivery-note" element={<Navigate to="/inventory/delivery-notes" replace />} />
           <Route path="/purchases" element={<Navigate to="/purchases/invoices" replace />} />

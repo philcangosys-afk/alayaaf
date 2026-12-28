@@ -256,6 +256,16 @@ export const REFERENCE_TYPE_LABELS: Record<string, string> = {
   treasury_transfer: "سند تحويل",
   treasury_transfer_reversal: "عكس سند تحويل",
   treasury_opening_balance: "رصيد افتتاحي",
+  // POS-01: نقاط البيع
+  pos_expense: "مصروف نقطة بيع",
+  pos_cash_in: "استلام نقدية (نقطة بيع)",
+  pos_cash_out: "تسليم نقدية (نقطة بيع)",
+  pos_shortage: "عجز إغلاق جلسة",
+  pos_surplus: "زيادة إغلاق جلسة",
+  pos_handover: "تسليم نقد الجلسة",
+  pos_refund: "رد مرتجع نقطة بيع",
+  pos_rounding: "تقريب مرتجع نقطة بيع",
+  pos_return_stock: "إرجاع مخزون مرتجع",
 };
 
 /** رسائل أخطاء الخزائن بالعربية (تُترجم بـ t عند العرض) */
@@ -265,6 +275,8 @@ export function treasuryErrorText(message: string): string {
     ["ACCOUNTING_MANAGE_PERMISSION_REQUIRED", "هذا الإجراء يتطلب صلاحية إدارة المحاسبة"],
     ["ACCOUNTING_READ_PERMISSION_REQUIRED", "عرض الخزائن يتطلب صلاحية قراءة المحاسبة"],
     ["TREASURY_ACCESS_DENIED", "هذه الخزينة مخصصة لفروع أو مستخدمين آخرين"],
+    ["POS_BOX_MANAGED_BY_DEVICE", "صندوق نقطة البيع يُدار من نقاط البيع ← الأجهزة"],
+    ["POS_ACCOUNT_IN_OPEN_SESSION", "الحساب مقفل لأن عليه جلسة نقطة بيع مفتوحة؛ يُرحَّل عليه بعد إغلاقها"],
     ["TREASURY_NAME_REQUIRED", "اكتب الاسم"],
     ["TREASURY_NAME_TOO_LONG", "الاسم أطول من المسموح (120 حرفًا)"],
     ["TREASURY_TEXT_TOO_LONG", "أحد الحقول أطول من المسموح"],

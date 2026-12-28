@@ -3,7 +3,7 @@ import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
 import { useRolePermissions } from "@/hooks/useRolePermissions";
-import { checkPerm, permissionForHRPath, permissionForMainPath, permissionForMainSubPath } from "@/lib/authSession";
+import { checkPerm, isPosPath, permissionForHRPath, permissionForMainPath, permissionForMainSubPath, permissionForPosPath, posPermissionLevel } from "@/lib/authSession";
 
 /**
  * Route guard: only renders protected routes when a Supabase Auth session exists.
@@ -42,6 +42,12 @@ export default function RequireAuth() {
 
   if (status === "guest") {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  }
+
+  // POS-01: نقاط البيع بمفاتيحها (أي مفتاح يمنح، وغير المحدد يتبع قسم المبيعات)
+  if (isPosPath(location.pathname)) {
+    if (posPermissionLevel(permissions, permissionForPosPath(location.pathname)) === "none") return <Navigate to="/" replace />;
+    return <Outlet />;
   }
 
   if (location.pathname !== "/") {

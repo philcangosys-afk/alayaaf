@@ -16,6 +16,8 @@ type SourceData = {
   salesInvoices: OpenInvoice[];
   salesNotes: Array<{ number: string; type: string; date: string; total: number; invoiceId: string }>;
   customerPayments: Array<{ number: string; date: string; amount: number; invoiceId: string; customerId: string }>;
+  // نقاط البيع: رد مبالغ المرتجعات وفروق تقريبها قيود على ذمم العميل بلا سند قبض (الموجب مدين للعميل)
+  posMovements: Array<{ number: string; kind: string; date: string; amount: number; invoiceId: string }>;
   purchaseInvoices: OpenInvoice[];
   purchaseNotes: Array<{ number: string; type: string; date: string; total: number; invoiceId: string }>;
   // السداد المعكوس يظهر حركتين: السداد بتاريخه، وعكسه بتاريخ العكس (مبلغ سالب)
@@ -69,7 +71,7 @@ export default function CrmReports() {
     const current = ++requestId.current;
     setLoading(true);
     setError("");
-    const [customers, vendors, salesInvoices, salesNotes, customerPayments, purchaseInvoices, purchaseNotes, vendorPayments] = await Promise.all([
+    const [customers, vendors, salesInvoices, salesNotes, customerPayments, purchaseInvoices, purchaseNotes, vendorPayments, posMovements] = await Promise.all([
       selectAllRows((from, to) => supabase.from("customers").select("id, customer_number, name").order("customer_number").order("id").range(from, to)),
       selectAllRows((from, to) => supabase.from("vendors").select("id, vendor_number, name").order("vendor_number").order("id").range(from, to)),
       selectAllRows((from, to) => supabase.from("sales_invoices").select("id, date, due_date, customer, customer_id, total, remaining, adjusted_remaining").eq("accounting_status", "posted").order("date").order("id").range(from, to)),
@@ -78,9 +80,13 @@ export default function CrmReports() {
       selectAllRows((from, to) => supabase.from("purchase_invoices").select("id, date, due_date, vendor, vendor_id, total, remaining, adjusted_remaining").eq("accounting_status", "posted").order("date").order("id").range(from, to)),
       selectAllRows((from, to) => supabase.from("invoice_adjustment_notes").select("id, note_number, note_type, issue_date, total, original_invoice_id").in("note_type", ["purchase_debit", "purchase_credit"]).eq("status", "posted").eq("accounting_status", "posted").order("issue_date").order("id").range(from, to)),
       selectAllRows((from, to) => supabase.from("purchase_payments").select("id, payment_number, payment_date, amount, invoice_id, vendor_id, status, reversed_on").order("payment_date").order("id").range(from, to)),
+      // حركات نقاط البيع على صفحات كبقية المصادر (ترتيبها ثابت: التاريخ ثم المعرّف). بلا صلاحية: لا صفوف
+      selectAllRows((from, to) => supabase.rpc("pos_statement_movements").range(from, to)).then((result) =>
+        // قبل تطبيق نقاط البيع الدالة غير موجودة: لا حركات، ولا يتوقف التقرير
+        result.error && /Could not find the function|pos_statement_movements/i.test(result.error.message) ? { data: [], error: null } : result),
     ]);
     if (current !== requestId.current) return;
-    const firstError = customers.error ?? vendors.error ?? salesInvoices.error ?? salesNotes.error ?? customerPayments.error ?? purchaseInvoices.error ?? purchaseNotes.error ?? vendorPayments.error;
+    const firstError = customers.error ?? vendors.error ?? salesInvoices.error ?? salesNotes.error ?? customerPayments.error ?? purchaseInvoices.error ?? purchaseNotes.error ?? vendorPayments.error ?? posMovements.error;
     if (firstError) {
       setError(firstError.message);
       setLoading(false);
@@ -93,6 +99,7 @@ export default function CrmReports() {
       salesInvoices: salesInvoices.data.map((row: Record<string, unknown>) => ({ id: String(row.id), date: dateText(row.date), dueDate: dateText(row.due_date), partyId: String(row.customer_id ?? ""), partyName: String(row.customer ?? ""), total: amount(row.total), outstanding: outstandingOf(row) })),
       salesNotes: mapNotes(salesNotes.data),
       customerPayments: customerPayments.data.map((row: Record<string, unknown>) => ({ number: String(row.payment_number ?? row.id), date: dateText(row.payment_date), amount: amount(row.amount), invoiceId: String(row.invoice_id ?? ""), customerId: String(row.customer_id ?? "") })),
+      posMovements: posMovements.data.map((row: Record<string, unknown>) => ({ number: String(row.reference ?? row.id ?? ""), kind: String(row.kind ?? ""), date: dateText(row.movement_date), amount: amount(row.amount), invoiceId: String(row.invoice_id ?? "") })),
       purchaseInvoices: purchaseInvoices.data.map((row: Record<string, unknown>) => ({ id: String(row.id), date: dateText(row.date), dueDate: dateText(row.due_date), partyId: String(row.vendor_id ?? ""), partyName: String(row.vendor ?? ""), total: amount(row.total), outstanding: outstandingOf(row) })),
       purchaseNotes: mapNotes(purchaseNotes.data),
       vendorPayments: vendorPayments.data.flatMap((row: Record<string, unknown>) => {
@@ -180,6 +187,12 @@ export default function CrmReports() {
       // السند مرتبط دائمًا بفاتورة؛ نأخذ سندات الفواتير الظاهرة فقط حتى لا يختل الرصيد
       data.customerPayments.filter((payment) => invoiceIds.has(payment.invoiceId)).forEach((payment) =>
         movements.push({ date: payment.date, reference: payment.number, description: `${t("سند قبض")} — ${payment.invoiceId}`, debit: 0, credit: payment.amount }));
+      // نقاط البيع: المبلغ المردود للعميل عن مرتجعه (مدين)، وفرق تقريب ضريبة المرتجعات
+      data.posMovements.filter((movement) => invoiceIds.has(movement.invoiceId) && movement.amount !== 0).forEach((movement) => {
+        const label = movement.kind === "refund" ? "رد مبلغ مرتجع نقطة البيع" : "فرق تقريب مرتجعات نقطة البيع";
+        movements.push({ date: movement.date, reference: movement.number, description: `${t(label)} — ${movement.invoiceId}`,
+          debit: movement.amount > 0 ? movement.amount : 0, credit: movement.amount < 0 ? -movement.amount : 0 });
+      });
     } else {
       invoices.forEach((invoice) => movements.push({ date: invoice.date, reference: invoice.id, description: t("فاتورة مشتريات"), debit: 0, credit: invoice.total }));
       data.purchaseNotes.filter((note) => invoiceIds.has(note.invoiceId)).forEach((note) =>
