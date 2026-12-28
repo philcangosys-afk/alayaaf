@@ -42,6 +42,7 @@ import {
   Boxes,
   Truck,
   CheckCircle2,
+  Store,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -78,8 +79,9 @@ const navSubMenus: Record<
     { label: "فواتير المبيعات", href: "/sales/invoices" },
     { label: "إشعار دائن", href: "/sales/credit-note" },
     { label: "إشعار تسليم", href: "/inventory/delivery-notes" },
-    // POS-01: نقاط البيع
-    { label: "نقاط البيع", href: "#pos", isHeader: true },
+  ],
+  // POS-01: نقاط البيع — زر وقائمة مستقلان تحت المبيعات
+  "/sales/pos": [
     { label: "شاشة البيع", href: "/sales/pos/sell" },
     { label: "الجلسات", href: "/sales/pos/sessions" },
     { label: "الأجهزة", href: "/sales/pos" },
@@ -559,6 +561,15 @@ const itemColors: Record<
     subBg: "bg-blue-500/[0.06]",
     border: "border-blue-400/20",
   },
+  "/sales/pos": {
+    icon: "from-rose-400 to-pink-600",
+    active: "bg-rose-500/15 border-rose-500/25",
+    glow: "shadow-rose-500/20",
+    dot: "bg-rose-400",
+    text: "text-rose-300",
+    subBg: "bg-rose-500/[0.06]",
+    border: "border-rose-400/20",
+  },
   "/purchases": {
     icon: "from-violet-400 to-purple-600",
     active: "bg-violet-500/15 border-violet-500/25",
@@ -1032,15 +1043,10 @@ function MainSidebar({
     subItems.some((subItem) => subItem.href === location.pathname),
   )?.[0];
 
-  const isActive = (path: string) =>
-    activeSubmenuParent
-      ? path === activeSubmenuParent
-      : location.pathname === path ||
-        (path !== "/" && location.pathname.startsWith(path));
-
   const allNavItems = [
     { icon: BarChart3, label: "لوحة التحكم", href: "/" },
     { icon: FileText, label: "المبيعات", href: "/sales", hasSubmenu: true },
+    { icon: Store, label: "نقاط البيع", href: "/sales/pos", hasSubmenu: true },
     {
       icon: ShoppingCart,
       label: "المشتريات",
@@ -1068,11 +1074,22 @@ function MainSidebar({
   const navItems = useMemo(() => {
     return allNavItems.filter((item) => {
       const key = permissionForMainPath(item.href);
-      // المبيعات تظهر أيضًا لمن يملك نقاط البيع وحدها (الكاشير)
-      if (item.href === "/sales" && posAccessAllowed(livePerms)) return true;
+      // نقاط البيع: زرها لمن يملك أحد مفاتيحها (أو المبيعات)، ولو بلا قسم المبيعات (الكاشير)
+      if (item.href === "/sales/pos") return posAccessAllowed(livePerms);
       return key === null || checkPerm(livePerms, key);
     });
   }, [livePerms]);
+
+  // صفحة خارج القوائم (مثل تفاصيل جلسة): الزر صاحب أطول بادئة، فلا تُضاء المبيعات مع نقاط البيع
+  const prefixParent = allNavItems
+    .map((item) => item.href)
+    .filter((href) => href !== "/" && location.pathname.startsWith(href))
+    .sort((a, b) => b.length - a.length)[0];
+
+  const isActive = (path: string) =>
+    activeSubmenuParent
+      ? path === activeSubmenuParent
+      : location.pathname === path || (path !== "/" && path === prefixParent);
 
   const lastAutoExpandedPath = useRef<string | null>(null);
 
@@ -1181,7 +1198,7 @@ function MainSidebar({
           const isExpanded = expandedMenu === item.href && item.hasSubmenu;
           const subItems = navSubMenus[item.href]?.filter(
             (subItem) =>
-              (subItem.isHeader && (subItem.href !== "#pos" || posAccessAllowed(livePerms))) ||
+              subItem.isHeader ||
               (!subItem.isHeader && (isPosPath(subItem.href)
                 ? posPermissionLevel(livePerms, permissionForPosPath(subItem.href)) !== "none"
                 : checkPerm(livePerms, ...permissionForMainSubPath(subItem.href)))),
