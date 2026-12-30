@@ -1,6 +1,7 @@
 import { MoreHorizontal, Pencil, Trash2, Plus, Building2 } from "lucide-react";
-import { useState, useRef, useEffect } from "react";
+import { useState } from "react";
 import { useI18n } from "@/i18n";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { AccountNode } from "./accountData";
 
 type Props = {
@@ -20,36 +21,32 @@ export default function AccountActionsMenu({
 }: Props) {
   const { t, direction } = useI18n();
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, []);
 
   const canDelete = !account.isSystem;
 
+  // القائمة تُرسم خارج الجدول (Portal) فلا يقصّها إطاره، وتتجه إلى داخل الشاشة: عمود الإجراءات في طرف الجدول،
+  // فتمتد نحو وسطه (يمينًا بالعربية ويسارًا بالإنجليزية)، وتنقلب للأعلى أو تُزاح إن لم تتسع الشاشة
   return (
-    <div className="relative" ref={ref}>
-      <button
-        onClick={() => setOpen(!open)}
-        title={t("المزيد")}
-        aria-label={t("المزيد")}
-        className="rounded-md p-1.5 text-muted-foreground hover:bg-muted/60 hover:text-foreground transition"
-      >
-        <MoreHorizontal className="h-4 w-4" />
-      </button>
-
-      {open && (
-        <div
-          className={`absolute ${direction === "rtl" ? "right-0" : "left-0"} top-full z-50 mt-1 w-64 rounded-lg border border-border bg-white shadow-lg`}
-          dir={direction}
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          title={t("المزيد")}
+          aria-label={t("المزيد")}
+          className="rounded-md p-1.5 text-muted-foreground hover:bg-muted/60 hover:text-foreground transition"
         >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+      </PopoverTrigger>
+
+      <PopoverContent
+        side="bottom"
+        align={direction === "rtl" ? "start" : "end"}
+        sideOffset={4}
+        collisionPadding={8}
+        className="w-64 max-h-[calc(100vh-16px)] overflow-y-auto rounded-lg border border-border bg-white p-0 shadow-lg"
+        dir={direction}
+      >
           {/* Edit */}
           <button
             onClick={() => { onEdit(); setOpen(false); }}
@@ -105,8 +102,7 @@ export default function AccountActionsMenu({
           <div className={`mx-3 mb-2 mt-1 text-xs text-muted-foreground ${direction === "rtl" ? "text-right" : "text-left"} leading-relaxed`}>
             {t("سيتم أيضاً إنشاء حساب بنكي في وحدة الحسابات البنكية. تتيح لك الحسابات البنكية تسجيل المعاملات المصرفية بسهولة واستيراد كشف الحساب ومطابقته.")}
           </div>
-        </div>
-      )}
-    </div>
+      </PopoverContent>
+    </Popover>
   );
 }

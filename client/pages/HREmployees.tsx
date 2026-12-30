@@ -23,6 +23,7 @@ import {
   UserCog,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabaseClient";
 import { PageHeader } from "@/components/SalesPageUI";
@@ -1028,19 +1029,27 @@ export default function HREmployees({ scope }: { scope?: "basic" } = {}) {
               <button onClick={() => void exportSafeEmployeesExcel()} title={selectedIds.size ? t("تحميل السجل الكامل للمحددين (إكسل)") : t("تحميل السجل الكامل للموظفين (إكسل)")} className="p-1.5 rounded hover:bg-white/20 transition"><Download className="h-4 w-4" /></button>
               <button onClick={printEmployees} title={selectedIds.size ? t("طباعة المحددين") : t("طباعة")} className="p-1.5 rounded hover:bg-white/20 transition"><Printer className="h-4 w-4" /></button>
               <button onClick={() => setRefreshKey((k) => k + 1)} title={t("تحديث")} className="p-1.5 rounded hover:bg-white/20 transition"><RefreshCw className="h-4 w-4" /></button>
-              <div className="relative">
-                <button
-                  onClick={(e) => { e.stopPropagation(); setShowColumnMenu((v) => !v); }}
-                  title={t("إظهار/إخفاء الأعمدة")}
-                  className="p-1.5 rounded hover:bg-white/20 transition"
-                >
-                  <Columns3 className="h-4 w-4" />
-                </button>
-                {showColumnMenu && (
-                  <div
-                    className="absolute left-0 top-full mt-1 w-48 bg-white border border-gray-200 rounded-lg shadow-lg z-50 p-2 space-y-1"
+              {/* القائمة خارج بطاقة الجدول (Portal): لا يقصّها إطارها حين تقل الصفوف، وتبقى داخل الشاشة */}
+              <Popover open={showColumnMenu} onOpenChange={setShowColumnMenu}>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
                     onClick={(e) => e.stopPropagation()}
+                    title={t("إظهار/إخفاء الأعمدة")}
+                    className="p-1.5 rounded hover:bg-white/20 transition"
                   >
+                    <Columns3 className="h-4 w-4" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent
+                  side="bottom"
+                  align={direction === "rtl" ? "start" : "end"}
+                  sideOffset={4}
+                  collisionPadding={8}
+                  dir={direction}
+                  className="w-48 max-h-[calc(100vh-16px)] overflow-y-auto bg-white border border-gray-200 rounded-lg shadow-lg p-2 space-y-1"
+                  onClick={(e) => e.stopPropagation()}
+                >
                     <p className="text-xs font-semibold text-gray-500 px-2 pb-1">{t("إظهار / إخفاء الأعمدة")}</p>
                     {OPTIONAL_COLUMNS.map(({ key, label }) => (
                       <label key={key} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-gray-50 cursor-pointer text-sm text-gray-700">
@@ -1053,9 +1062,8 @@ export default function HREmployees({ scope }: { scope?: "basic" } = {}) {
                         {t(label)}
                       </label>
                     ))}
-                  </div>
-                )}
-              </div>
+                </PopoverContent>
+              </Popover>
             </div>
           </div>
 

@@ -3,6 +3,8 @@ import { useEffect, useState, useMemo } from "react";
 import type { AccountNode } from "./accountData";
 import { CATEGORY_COLORS } from "./accountData";
 import AccountActionsMenu from "./AccountActionsMenu";
+import * as TooltipPrimitive from "@radix-ui/react-tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import AccountEditPanel from "./AccountEditPanel";
 import { toast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabaseClient";
@@ -457,6 +459,26 @@ function PostingAccountSelect({
 }
 
 /* ===== Main Category Row (level 0 colored bar) ===== */
+/** تلميح الحساب النظامي: يُرسم خارج الجدول (Portal) فلا يقصّه إطاره، ويبقى داخل الشاشة */
+function SystemAccountInfo() {
+  const { t, direction } = useI18n();
+  return (
+    <Tooltip delayDuration={100}>
+      <TooltipTrigger asChild>
+        <button type="button" className="text-muted-foreground" aria-label={t("معلومات الحساب")}>
+          <Info className="h-3.5 w-3.5" />
+        </button>
+      </TooltipTrigger>
+      <TooltipPrimitive.Portal>
+        <TooltipContent side="bottom" collisionPadding={8} dir={direction}
+          className="w-64 rounded-lg border border-border bg-slate-800 p-3 text-xs leading-relaxed text-white shadow-lg">
+          {t("هذا الحساب مقيد ولا يمكن حذفه لأنه حساب نظامي تم إنشاؤه لمساعدتك على تنظيم حساباتك وربطها بالتقارير المناسبة.")}
+        </TooltipContent>
+      </TooltipPrimitive.Portal>
+    </Tooltip>
+  );
+}
+
 function MainCategoryRow({
   account,
   catColor,
@@ -520,24 +542,7 @@ function MainCategoryRow({
           )}
           {!catColor && <span className="text-foreground">{getAccountDisplayName(account, locale)}</span>}
 
-          {account.isSystem && (
-            <div className="relative">
-              <button
-                onMouseEnter={() => setHoveredSystem(account.code)}
-                onMouseLeave={() => setHoveredSystem(null)}
-                className="text-muted-foreground"
-                aria-label={t("معلومات الحساب")}
-                title={t("معلومات الحساب")}
-              >
-                <Info className="h-3.5 w-3.5" />
-              </button>
-              {hoveredSystem === account.code && (
-                <div className="absolute z-50 top-full start-0 mt-1 w-64 rounded-lg border border-border bg-slate-800 text-white p-3 text-xs leading-relaxed shadow-lg">
-                  {t("هذا الحساب مقيد ولا يمكن حذفه لأنه حساب نظامي تم إنشاؤه لمساعدتك على تنظيم حساباتك وربطها بالتقارير المناسبة.")}
-                </div>
-              )}
-            </div>
-          )}
+          {account.isSystem && <SystemAccountInfo />}
         </div>
       </td>
       <td className="px-2 py-2.5">
@@ -613,24 +618,7 @@ function AccountRow({
             </span>
           )}
 
-          {account.isSystem && (
-            <div className="relative">
-              <button
-                onMouseEnter={() => setHoveredSystem(account.code)}
-                onMouseLeave={() => setHoveredSystem(null)}
-                className="text-muted-foreground"
-                aria-label={t("معلومات الحساب")}
-                title={t("معلومات الحساب")}
-              >
-                <Info className="h-3.5 w-3.5" />
-              </button>
-              {hoveredSystem === account.code && (
-                <div className="absolute z-50 top-full start-0 mt-1 w-64 rounded-lg border border-border bg-slate-800 text-white p-3 text-xs leading-relaxed shadow-lg">
-                  {t("هذا الحساب مقيد ولا يمكن حذفه لأنه حساب نظامي تم إنشاؤه لمساعدتك على تنظيم حساباتك وربطها بالتقارير المناسبة.")}
-                </div>
-              )}
-            </div>
-          )}
+          {account.isSystem && <SystemAccountInfo />}
         </div>
       </td>
 
