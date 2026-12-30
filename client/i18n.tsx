@@ -7613,6 +7613,19 @@ Object.assign(translations, {
   "فرق تقريب مرتجعات نقطة البيع": "POS returns rounding difference",
 });
 
+// TR-02: الحساب المقابل للرصيد الافتتاحي للخزينة أو الحساب البنكي (حقوق الملكية أو الأصول المتداولة)
+Object.assign(translations, {
+  "اختر الحساب المقابل للرصيد الافتتاحي": "Choose the opening balance counter account",
+  "الأصول المتداولة (نقل رصيد)": "Current assets (balance transfer)",
+  "المبلغ أكبر من رصيد الحساب المقابل": "The amount exceeds the counter account balance",
+  "رصيد الحساب المقابل": "Counter account balance",
+  "للمبلغ الموجود فعلًا قبل استعمال النظام (مقابل حقوق الملكية)، أو لنقله من حساب في الأصول المتداولة. يُرحَّل قيد: مدين هذه الخزينة / دائن الحساب المقابل المختار.":
+    "For money that already existed before using the system (against equity), or to transfer it from a current asset account. Posts an entry: debit this treasury / credit the selected counter account.",
+  "يُنقل المبلغ من رصيد هذا الحساب إلى الخزينة": "The amount is transferred from this account's balance to the treasury",
+  "اختر حسابًا فرعيًا من حقوق الملكية أو من الأصول المتداولة للرصيد الافتتاحي": "Choose a sub-account from equity or current assets for the opening balance",
+  "المبلغ أكبر من رصيد الحساب المقابل في تاريخ الرصيد الافتتاحي": "The amount exceeds the counter account balance on the opening balance date",
+});
+
 export function useI18n() {
   const value = useContext(I18nContext);
   if (!value) throw new Error("useI18n must be used inside I18nProvider");

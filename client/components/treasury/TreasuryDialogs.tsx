@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Loader2, Search, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { riyadhDateString } from "@/lib/utils";
@@ -62,8 +62,11 @@ export function Field({ label, required, hint, children }: { label: string; requ
 export const inputClass = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-start outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50 disabled:text-slate-500";
 
 function ErrorBox({ message }: { message: string }) {
+  // الرسالة أعلى النافذة: تُمرَّر إليها إن كان المستخدم في أسفلها (مثل الرصيد الافتتاحي)
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { if (message) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [message]);
   if (!message) return null;
-  return <div className="mb-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><span>{message}</span></div>;
+  return <div ref={ref} role="alert" className="mb-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><span>{message}</span></div>;
 }
 
 function FooterButtons({ busy, onCancel, onSave, saveLabel, danger }: { busy: boolean; onCancel: () => void; onSave: () => void; saveLabel: string; danger?: boolean }) {
@@ -135,6 +138,9 @@ function MultiCheck({ options, selected, onChange, emptyHint, searchable }: {
 
 /* ───────────────────────────── خزينة نقدية أو حساب بنكي ───────────────────────────── */
 
+/** الحساب المقابل للرصيد الافتتاحي: حقوق الملكية، أو أصل متداول برصيده المرحّل (TR-02) */
+type OpeningCounterAccount = { code: string; nameAr: string; nameEn: string; kind: "equity" | "current"; balance: number };
+
 export function TreasuryFormDialog({ kind, treasury, accounts, linkedCodes, branches, users, onClose, onSaved }: {
   kind: TreasuryKind;
   treasury: Treasury | null;
@@ -145,7 +151,7 @@ export function TreasuryFormDialog({ kind, treasury, accounts, linkedCodes, bran
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t, locale, formatNumber } = useI18n();
   const editing = Boolean(treasury);
   const [name, setName] = useState(treasury?.name ?? "");
   const [nameEn, setNameEn] = useState(treasury?.nameEn ?? "");
@@ -178,8 +184,31 @@ export function TreasuryFormDialog({ kind, treasury, accounts, linkedCodes, bran
   };
   // حسابات فرعية تحت «النقد وما يعادله» غير مربوطة (عدا 1112 شيكات تحت التحصيل)
   const existingOptions = accounts.filter((account) => account.code.startsWith("111") && account.code !== "1112" && !parentCodes.has(account.code) && !linkedCodes.has(account.code) && isUnder(account.code, "111"));
-  const equityOptions = accounts.filter((account) => account.code.startsWith("3") && !parentCodes.has(account.code));
+  // الحساب المقابل للرصيد الافتتاحي (TR-02): حقوق الملكية، والأصول المتداولة التي فيها رصيد (يُنقل منها).
+  // من الخادم بقواعده نفسها؛ وقبل تطبيق TR-02 حقوق الملكية فقط كما كانت
+  const [counterAccounts, setCounterAccounts] = useState<OpeningCounterAccount[] | null>(null);
+  useEffect(() => {
+    if (editing) return;
+    let cancelled = false;
+    void supabase.rpc("treasury_opening_counter_accounts").then(({ data, error: loadError }) => {
+      if (cancelled) return;
+      setCounterAccounts(loadError || !Array.isArray(data) ? null : (data as Record<string, unknown>[]).map((row) => ({
+        code: String(row.code ?? ""), nameAr: String(row.nameAr ?? ""), nameEn: String(row.nameEn ?? ""),
+        kind: row.kind === "current" ? "current" : "equity", balance: Number(row.balance ?? 0),
+      })));
+    });
+    return () => { cancelled = true; };
+  }, [editing]);
+  const equityOptions: OpeningCounterAccount[] = counterAccounts
+    ? counterAccounts.filter((account) => account.kind === "equity")
+    : accounts.filter((account) => account.code.startsWith("3") && !parentCodes.has(account.code))
+        .map((account) => ({ code: account.code, nameAr: account.nameAr, nameEn: account.nameEn, kind: "equity" as const, balance: 0 }));
+  const currentOptions = (counterAccounts ?? []).filter((account) => account.kind === "current" && !(accountMode === "existing" && account.code === accountCode));
   const defaultEquity = equityOptions.find((account) => account.code === "321")?.code ?? equityOptions[0]?.code ?? "";
+  const counterCode = equityCode && (equityOptions.some((a) => a.code === equityCode) || currentOptions.some((a) => a.code === equityCode)) ? equityCode : defaultEquity;
+  const counterCurrent = currentOptions.find((account) => account.code === counterCode) ?? null;
+  const money = (value: number) => formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const counterLabel = (account: OpeningCounterAccount) => `${account.code} — ${locale === "en" && account.nameEn ? account.nameEn : account.nameAr}`;
   const branchLabel = (branch: Branch) => (locale === "en" && branch.nameEn ? branch.nameEn : branch.name);
 
   const save = async () => {
@@ -191,6 +220,10 @@ export function TreasuryFormDialog({ kind, treasury, accounts, linkedCodes, bran
     const opening = openingAmount.trim();
     if (!editing && opening && !isAmount(opening)) { setError(t("مبلغ الرصيد الافتتاحي غير صحيح")); return; }
     if (!editing && opening && !openingDate) { setError(t("اختر تاريخ الرصيد الافتتاحي")); return; }
+    if (!editing && opening && !counterCode) { setError(t("اختر الحساب المقابل للرصيد الافتتاحي")); return; }
+    if (!editing && opening && counterCurrent && Number(opening) > counterCurrent.balance) {
+      setError(`${t("المبلغ أكبر من رصيد الحساب المقابل")}: ${money(counterCurrent.balance)}`); return;
+    }
     const payload: Record<string, unknown> = {
       id: treasury?.id ?? null,
       kind,
@@ -209,7 +242,7 @@ export function TreasuryFormDialog({ kind, treasury, accounts, linkedCodes, bran
       if (opening) {
         payload.openingAmount = opening;
         payload.openingDate = openingDate;
-        payload.openingEquityCode = equityCode || defaultEquity;
+        payload.openingEquityCode = counterCode;
       }
     }
     if (inFlight.current) return;
@@ -268,13 +301,20 @@ export function TreasuryFormDialog({ kind, treasury, accounts, linkedCodes, bran
       {editing ? null : (
         <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4">
           <h3 className="mb-1 text-sm font-bold text-slate-700">{t("الرصيد الافتتاحي (اختياري)")}</h3>
-          <p className="mb-3 text-[11px] leading-relaxed text-slate-500">{t("للمبلغ الموجود فعلًا قبل استعمال النظام. يُرحَّل قيد: مدين هذه الخزينة / دائن حساب حقوق الملكية المختار.")}</p>
+          <p className="mb-3 text-[11px] leading-relaxed text-slate-500">{t("للمبلغ الموجود فعلًا قبل استعمال النظام (مقابل حقوق الملكية)، أو لنقله من حساب في الأصول المتداولة. يُرحَّل قيد: مدين هذه الخزينة / دائن الحساب المقابل المختار.")}</p>
           <div className="grid gap-4 md:grid-cols-3">
-            <Field label={t("المبلغ")}><input value={openingAmount} onChange={(event) => setOpeningAmount(normalizeAmountInput(event.target.value))} inputMode="decimal" dir="ltr" className={inputClass} placeholder="0.00" /></Field>
+            <Field label={t("المبلغ")} hint={counterCurrent ? `${t("رصيد الحساب المقابل")}: ${money(counterCurrent.balance)}` : undefined}><input value={openingAmount} onChange={(event) => setOpeningAmount(normalizeAmountInput(event.target.value))} inputMode="decimal" dir="ltr" className={inputClass} placeholder="0.00" /></Field>
             <Field label={t("التاريخ")}><input type="date" value={openingDate} max={riyadhDateString()} onChange={(event) => setOpeningDate(event.target.value)} className={inputClass} /></Field>
-            <Field label={t("مقابل حساب حقوق الملكية")}>
-              <select value={equityCode || defaultEquity} onChange={(event) => setEquityCode(event.target.value)} className={inputClass}>
-                {equityOptions.map((account) => <option key={account.code} value={account.code}>{accountLabel(account)}</option>)}
+            <Field label={t("الحساب المقابل")} hint={counterCurrent ? t("يُنقل المبلغ من رصيد هذا الحساب إلى الخزينة") : undefined}>
+              <select value={counterCode} onChange={(event) => setEquityCode(event.target.value)} className={inputClass}>
+                <optgroup label={t("حقوق الملكية")}>
+                  {equityOptions.map((account) => <option key={account.code} value={account.code}>{counterLabel(account)}</option>)}
+                </optgroup>
+                {currentOptions.length > 0 ? (
+                  <optgroup label={t("الأصول المتداولة (نقل رصيد)")}>
+                    {currentOptions.map((account) => <option key={account.code} value={account.code}>{`${counterLabel(account)} (${money(account.balance)})`}</option>)}
+                  </optgroup>
+                ) : null}
               </select>
             </Field>
           </div>
