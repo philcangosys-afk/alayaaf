@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Download, Printer, RefreshCw } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { supabase } from "@/lib/supabaseClient";
 import { selectAllRows } from "@/lib/ledgerData";
 import { riyadhDateString } from "@/lib/utils";
 import { COMPANY_REPORT_BRAND, exportReportExcel, printReport, type ReportCell, type ReportColumn } from "@/lib/reportExport";
+import { OPENING_BALANCE_COLUMNS, OPENING_RECEIPT_COLUMNS, isOpeningNotInstalled, mapOpeningBalance, mapOpeningReceipt, type OpeningBalance, type OpeningReceipt } from "@/lib/customerOpening";
 
 type CrmReportId = "ar_aging" | "customer_statement" | "ap_aging" | "vendor_statement";
 type Party = { id: string; number: string; name: string };
@@ -22,11 +24,14 @@ type SourceData = {
   purchaseNotes: Array<{ number: string; type: string; date: string; total: number; invoiceId: string }>;
   // السداد المعكوس يظهر حركتين: السداد بتاريخه، وعكسه بتاريخ العكس (مبلغ سالب)
   vendorPayments: Array<{ number: string; date: string; amount: number; invoiceId: string; vendorId: string }>;
+  // AR-01: أرصدة العملاء الافتتاحية (فواتير النظام السابق) وسندات قبضها، والملغى منها يظهر حركتين
+  openingBalances: OpeningBalance[];
+  openingReceipts: OpeningReceipt[];
 };
 
 const REPORTS: Array<{ id: CrmReportId; label: string; description: string }> = [
-  { id: "ar_aging", label: "أعمار ديون العملاء", description: "المتبقي على الفواتير المرحّلة بعد السداد والإشعارات، موزعًا حسب أيام التأخر عن تاريخ الاستحقاق." },
-  { id: "customer_statement", label: "كشف حساب عميل", description: "الفواتير والإشعارات والمقبوضات المرحّلة للعميل برصيد أول المدة والرصيد الجاري." },
+  { id: "ar_aging", label: "أعمار ديون العملاء", description: "المتبقي على الفواتير المرحّلة والأرصدة الافتتاحية بعد السداد والإشعارات، موزعًا حسب أيام التأخر عن تاريخ الاستحقاق." },
+  { id: "customer_statement", label: "كشف حساب عميل", description: "الفواتير والأرصدة الافتتاحية والإشعارات والمقبوضات المرحّلة للعميل برصيد أول المدة والرصيد الجاري." },
   { id: "ap_aging", label: "أعمار ديون الموردين", description: "المتبقي على فواتير المشتريات المرحّلة بعد السداد والإشعارات، موزعًا حسب أيام التأخر." },
   { id: "vendor_statement", label: "كشف حساب مورد", description: "فواتير المشتريات والإشعارات والمدفوعات المرحّلة للمورد برصيد أول المدة والرصيد الجاري." },
 ];
@@ -57,10 +62,13 @@ const bucketFor = (days: number): BucketKey => (days <= 0 ? "current" : days <= 
 export default function CrmReports() {
   const { t, direction, formatNumber } = useI18n();
   const today = riyadhDateString();
-  const [view, setView] = useState<CrmReportId>("ar_aging");
+  // AR-01: فتح تقرير وعميل من رابط (من شاشة الأرصدة الافتتاحية)
+  const [searchParams] = useSearchParams();
+  const linkedView = searchParams.get("view");
+  const [view, setView] = useState<CrmReportId>(REPORTS.some((item) => item.id === linkedView) ? (linkedView as CrmReportId) : "ar_aging");
   const [dateFrom, setDateFrom] = useState(`${today.slice(0, 4)}-01-01`);
   const [dateTo, setDateTo] = useState(today);
-  const [customerId, setCustomerId] = useState("");
+  const [customerId, setCustomerId] = useState(() => searchParams.get("customer") ?? "");
   const [vendorId, setVendorId] = useState("");
   const [data, setData] = useState<SourceData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -71,7 +79,10 @@ export default function CrmReports() {
     const current = ++requestId.current;
     setLoading(true);
     setError("");
-    const [customers, vendors, salesInvoices, salesNotes, customerPayments, purchaseInvoices, purchaseNotes, vendorPayments, posMovements] = await Promise.all([
+    // قبل تطبيق AR-01 الجداول غير موجودة: لا أرصدة افتتاحية، ولا يتوقف التقرير
+    const tolerateOpening = <R extends { data: unknown[]; error: { message: string } | null }>(result: R) =>
+      (result.error && isOpeningNotInstalled(result.error) ? { data: [], error: null } : result);
+    const [customers, vendors, salesInvoices, salesNotes, customerPayments, purchaseInvoices, purchaseNotes, vendorPayments, posMovements, openingBalances, openingReceipts] = await Promise.all([
       selectAllRows((from, to) => supabase.from("customers").select("id, customer_number, name").order("customer_number").order("id").range(from, to)),
       selectAllRows((from, to) => supabase.from("vendors").select("id, vendor_number, name").order("vendor_number").order("id").range(from, to)),
       selectAllRows((from, to) => supabase.from("sales_invoices").select("id, date, due_date, customer, customer_id, total, remaining, adjusted_remaining").eq("accounting_status", "posted").order("date").order("id").range(from, to)),
@@ -84,9 +95,11 @@ export default function CrmReports() {
       selectAllRows((from, to) => supabase.rpc("pos_statement_movements").range(from, to)).then((result) =>
         // قبل تطبيق نقاط البيع الدالة غير موجودة: لا حركات، ولا يتوقف التقرير
         result.error && /Could not find the function|pos_statement_movements/i.test(result.error.message) ? { data: [], error: null } : result),
+      selectAllRows((from, to) => supabase.from("customer_opening_balances").select(OPENING_BALANCE_COLUMNS).order("entry_date").order("balance_number").range(from, to)).then(tolerateOpening),
+      selectAllRows((from, to) => supabase.from("customer_opening_receipts").select(OPENING_RECEIPT_COLUMNS).order("receipt_date").order("receipt_number").range(from, to)).then(tolerateOpening),
     ]);
     if (current !== requestId.current) return;
-    const firstError = customers.error ?? vendors.error ?? salesInvoices.error ?? salesNotes.error ?? customerPayments.error ?? purchaseInvoices.error ?? purchaseNotes.error ?? vendorPayments.error ?? posMovements.error;
+    const firstError = customers.error ?? vendors.error ?? salesInvoices.error ?? salesNotes.error ?? customerPayments.error ?? purchaseInvoices.error ?? purchaseNotes.error ?? vendorPayments.error ?? posMovements.error ?? openingBalances.error ?? openingReceipts.error;
     if (firstError) {
       setError(firstError.message);
       setLoading(false);
@@ -108,6 +121,8 @@ export default function CrmReports() {
           ? [payment, { ...payment, number: `${payment.number} ↩`, date: dateText(row.reversed_on), amount: -payment.amount }]
           : [payment];
       }),
+      openingBalances: (openingBalances.data as Record<string, unknown>[]).map(mapOpeningBalance),
+      openingReceipts: (openingReceipts.data as Record<string, unknown>[]).map(mapOpeningReceipt),
     });
     setLoading(false);
   };
@@ -115,14 +130,23 @@ export default function CrmReports() {
   useEffect(() => { void load(); }, []);
 
   const money = (value: number) => formatNumber(Math.abs(value) < 0.005 ? 0 : value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // AR-01: الرصيد الافتتاحي المرحّل فاتورة مفتوحة بتاريخ الفاتورة الأصلية واستحقاقها (للأعمار والإجماليات)
+  const receivables = (source: SourceData): OpenInvoice[] => [
+    ...source.salesInvoices,
+    ...source.openingBalances.filter((balance) => balance.status === "posted").map((balance) => ({
+      id: balance.number, date: balance.invoiceDate, dueDate: balance.dueDate, partyId: balance.customerId,
+      partyName: balance.customerName, total: balance.amount, outstanding: balance.remaining,
+    })),
+  ];
 
   const summaryCards = useMemo(() => {
     if (!data) return [];
     const overdue = (invoices: OpenInvoice[]) => invoices.filter((invoice) => invoice.outstanding > 0.005 && daysBetween(isDate(invoice.dueDate) ? invoice.dueDate : invoice.date, today) > 0);
     const sum = (invoices: OpenInvoice[]) => invoices.reduce((total, invoice) => total + Math.max(invoice.outstanding, 0), 0);
+    const customerItems = receivables(data);
     return [
-      { label: t("إجمالي ذمم العملاء"), value: money(sum(data.salesInvoices)) },
-      { label: t("ذمم عملاء متأخرة"), value: `${money(sum(overdue(data.salesInvoices)))} (${formatNumber(overdue(data.salesInvoices).length)})` },
+      { label: t("إجمالي ذمم العملاء"), value: money(sum(customerItems)) },
+      { label: t("ذمم عملاء متأخرة"), value: `${money(sum(overdue(customerItems)))} (${formatNumber(overdue(customerItems).length)})` },
       { label: t("إجمالي المستحق للموردين"), value: money(sum(data.purchaseInvoices)) },
       { label: t("مستحقات موردين متأخرة"), value: `${money(sum(overdue(data.purchaseInvoices)))} (${formatNumber(overdue(data.purchaseInvoices).length)})` },
     ];
@@ -136,7 +160,7 @@ export default function CrmReports() {
       const parties = isCustomer ? data.customers : data.vendors;
       const partyById = new Map(parties.map((party) => [party.id, party]));
       const groups = new Map<string, { name: string; number: string; count: number } & Record<BucketKey, number>>();
-      (isCustomer ? data.salesInvoices : data.purchaseInvoices)
+      (isCustomer ? receivables(data) : data.purchaseInvoices)
         .filter((invoice) => invoice.outstanding > 0.005 && invoice.date <= today)
         .forEach((invoice) => {
           const party = partyById.get(invoice.partyId);
@@ -163,7 +187,9 @@ export default function CrmReports() {
         ],
         rows,
         summary: [...totals, { label: t("الإجمالي"), value: money([...groups.values()].reduce((sum, group) => sum + AGING_BUCKETS.reduce((inner, bucket) => inner + group[bucket.key], 0), 0)) }],
-        notice: t("المتبقي على كل فاتورة حسب آخر سداد وإشعار مسجل، والتأخر محسوب من تاريخ الاستحقاق حتى اليوم."),
+        notice: t(isCustomer
+          ? "المتبقي على كل فاتورة ورصيد افتتاحي حسب آخر سداد وإشعار مسجل، والتأخر محسوب من تاريخ الاستحقاق حتى اليوم."
+          : "المتبقي على كل فاتورة حسب آخر سداد وإشعار مسجل، والتأخر محسوب من تاريخ الاستحقاق حتى اليوم."),
       };
     }
 
@@ -193,6 +219,24 @@ export default function CrmReports() {
         movements.push({ date: movement.date, reference: movement.number, description: `${t(label)} — ${movement.invoiceId}`,
           debit: movement.amount > 0 ? movement.amount : 0, credit: movement.amount < 0 ? -movement.amount : 0 });
       });
+      // AR-01: الأرصدة الافتتاحية بتاريخ قيدها، وسندات قبضها؛ والإلغاء حركة عكسية بتاريخه
+      const partyOpenings = data.openingBalances.filter((balance) => balance.customerId === party.id);
+      const openingNumbers = new Map(partyOpenings.map((balance) => [balance.id, balance.number]));
+      partyOpenings.forEach((balance) => {
+        movements.push({ date: balance.entryDate, reference: balance.number,
+          // علامة LRM قبل التاريخ: بعد كلمة عربية تنقلب أجزاؤه (15-12-2025) في الواجهة العربية والطباعة
+          description: `${t("رصيد افتتاحي")} — ${t("الفاتورة الأصلية")} ${balance.reference || "—"} (\u200E${balance.invoiceDate}) — ${t("الاستحقاق")} \u200E${balance.dueDate}`,
+          debit: balance.amount, credit: 0 });
+        if (balance.status === "cancelled") {
+          movements.push({ date: balance.cancelDate, reference: balance.number, description: t("إلغاء رصيد افتتاحي"), debit: 0, credit: balance.amount });
+        }
+      });
+      data.openingReceipts.filter((receipt) => openingNumbers.has(receipt.balanceId)).forEach((receipt) => {
+        movements.push({ date: receipt.date, reference: receipt.number, description: `${t("سند قبض رصيد افتتاحي")} — ${openingNumbers.get(receipt.balanceId)}`, debit: 0, credit: receipt.amount });
+        if (receipt.status === "cancelled") {
+          movements.push({ date: receipt.cancelDate, reference: receipt.number, description: `${t("إلغاء سند قبض")} — ${openingNumbers.get(receipt.balanceId)}`, debit: receipt.amount, credit: 0 });
+        }
+      });
     } else {
       invoices.forEach((invoice) => movements.push({ date: invoice.date, reference: invoice.id, description: t("فاتورة مشتريات"), debit: 0, credit: invoice.total }));
       data.purchaseNotes.filter((note) => invoiceIds.has(note.invoiceId)).forEach((note) =>
@@ -217,7 +261,8 @@ export default function CrmReports() {
     ];
     const totalDebit = periodMovements.reduce((sum, movement) => sum + movement.debit, 0);
     const totalCredit = periodMovements.reduce((sum, movement) => sum + movement.credit, 0);
-    const openInvoices = invoices.filter((invoice) => invoice.date <= dateTo).reduce((sum, invoice) => sum + invoice.outstanding, 0);
+    const openInvoices = invoices.filter((invoice) => invoice.date <= dateTo).reduce((sum, invoice) => sum + invoice.outstanding, 0)
+      + (isCustomer ? data.openingBalances.filter((balance) => balance.customerId === party.id && balance.status === "posted" && balance.entryDate <= dateTo).reduce((sum, balance) => sum + balance.remaining, 0) : 0);
     return {
       columns: [
         { key: "date", label: t("التاريخ") },
@@ -233,9 +278,11 @@ export default function CrmReports() {
         { label: t("مجموع المدين"), value: money(totalDebit) },
         { label: t("مجموع الدائن"), value: money(totalCredit) },
         { label: t("الرصيد الختامي"), value: money(running) },
-        ...(dateTo >= today ? [{ label: t("المتبقي على الفواتير المفتوحة"), value: money(openInvoices) }] : []),
+        ...(dateTo >= today ? [{ label: t(isCustomer ? "المتبقي على الفواتير والأرصدة الافتتاحية" : "المتبقي على الفواتير المفتوحة"), value: money(openInvoices) }] : []),
       ],
-      notice: t("الكشف مبني على المستندات المرحّلة التي تسمح صلاحياتك برؤيتها. الرصيد الختامي حتى اليوم يجب أن يساوي المتبقي على الفواتير المفتوحة."),
+      notice: t(isCustomer
+        ? "الكشف مبني على المستندات المرحّلة التي تسمح صلاحياتك برؤيتها. الرصيد الختامي حتى اليوم يجب أن يساوي المتبقي على الفواتير والأرصدة الافتتاحية."
+        : "الكشف مبني على المستندات المرحّلة التي تسمح صلاحياتك برؤيتها. الرصيد الختامي حتى اليوم يجب أن يساوي المتبقي على الفواتير المفتوحة."),
     };
   }, [data, view, dateFrom, dateTo, customerId, vendorId, today, t, formatNumber]);
 

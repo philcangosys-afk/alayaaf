@@ -266,6 +266,11 @@ export const REFERENCE_TYPE_LABELS: Record<string, string> = {
   pos_refund: "رد مرتجع نقطة بيع",
   pos_rounding: "تقريب مرتجع نقطة بيع",
   pos_return_stock: "إرجاع مخزون مرتجع",
+  // AR-01: أرصدة العملاء الافتتاحية وسندات قبضها
+  customer_opening_balance: "رصيد افتتاحي لعميل",
+  customer_opening_balance_reversal: "إلغاء رصيد افتتاحي لعميل",
+  customer_opening_receipt: "سند قبض رصيد افتتاحي",
+  customer_opening_receipt_reversal: "إلغاء سند قبض رصيد افتتاحي",
 };
 
 /** رسائل أخطاء الخزائن بالعربية (تُترجم بـ t عند العرض) */

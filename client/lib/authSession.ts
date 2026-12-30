@@ -150,6 +150,7 @@ export function permissionForMainSubPath(path: string): string[] {
     ["/inventory/warehouses", "inventory.warehouses", "module.inventory"],
     ["/inventory/reports", "inventory.reports", "module.inventory"],
     ["/crm/customers", "crm.customers", "module.crm"],
+    ["/crm/opening-balances", "crm.customers", "module.crm"],
     ["/crm/vendors", "crm.vendors", "module.crm"],
     ["/crm/reports", "crm.reports", "module.crm"],
     ["/expenses/reports", "accounting.reports", "module.accounting"],

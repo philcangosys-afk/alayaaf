@@ -121,6 +121,7 @@ import HRPermissionsRoles from "./pages/HRPermissionsRoles";
 import HRPermissionsAddRole from "./pages/HRPermissionsAddRole";
 import HRSpecialUser from "./pages/HRSpecialUser";
 import CRM from "./pages/CRM";
+import CustomerOpeningBalances from "./pages/CustomerOpeningBalances";
 import ExpenseManagement from "./pages/ExpenseManagement";
 import ChartOfAccounts from "./pages/ChartOfAccounts";
 import ManualJournals from "./pages/ManualJournals";
@@ -324,6 +325,7 @@ const App = () => (
           <Route path="/crm/customers" element={<CRM />} />
           <Route path="/crm/vendors" element={<CRM />} />
           <Route path="/crm/reports" element={<CRM />} />
+          <Route path="/crm/opening-balances" element={<CustomerOpeningBalances />} />
           <Route path="/expenses" element={<ChartOfAccounts />} />
           <Route path="/expenses/treasuries" element={<Treasuries />} />
           <Route path="/expenses/bank-accounts" element={<BankAccounts />} />

@@ -2,7 +2,7 @@ import { SAUDI_VAT_NUMBER_PATTERN } from "@/lib/utils";
 import Layout from "@/components/Layout";
 import CrmReports from "@/components/crm/CrmReports";
 import { Plus, Search, RotateCcw, Eye, Pencil, Trash2, Save, X } from "lucide-react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { selectAllRows } from "@/lib/ledgerData";
@@ -15,6 +15,7 @@ import { partiesImportSpec } from "@/lib/imports/parties";
 import ExportButtons from "@/components/ExportButtons";
 import { exportPartiesExcel, printPartiesPdf } from "@/lib/exports/parties";
 import { useRolePermissions } from "@/hooks/useRolePermissions";
+import { OPENING_BALANCE_COLUMNS, isOpeningNotInstalled, mapOpeningBalance } from "@/lib/customerOpening";
 
 type PartyRow = {
   id: string;
@@ -353,6 +354,8 @@ export default function CRM() {
   const [statusFilter, setStatusFilter] = useState("");
   // IMP-01: يُعاد تحميل القائمتين بعد الاستيراد من إكسل
   const [reloadKey, setReloadKey] = useState(0);
+  // AR-01: المتبقي من أرصدة العملاء الافتتاحية لكل عميل (للعرض فقط في بطاقته)
+  const [openingByCustomer, setOpeningByCustomer] = useState<Map<string, { remaining: number; count: number }>>(new Map());
   // الاستيراد لمن يملك الإضافة (نفس مفاتيح سياسة الإدراج في القاعدة، وهي تتحقق عند الحفظ أيضًا)
   const canImport = isVendors
     ? canManagePerm(permissions, "crm.vendors") || canManagePerm(permissions, "crm.vendors.add")
@@ -397,9 +400,23 @@ export default function CRM() {
       }
     };
 
+    // AR-01: قبل تطبيق الملف أو بلا صلاحية: لا أرصدة (ويبقى الحقل كما كان)
+    const loadOpening = async () => {
+      const { data, error } = await selectAllRows((from, to) =>
+        supabase.from("customer_opening_balances").select(OPENING_BALANCE_COLUMNS).eq("status", "posted").order("id").range(from, to));
+      if (error && !isOpeningNotInstalled(error)) return;
+      const totals = new Map<string, { remaining: number; count: number }>();
+      (data as Record<string, unknown>[]).map(mapOpeningBalance).forEach((balance) => {
+        const current = totals.get(balance.customerId) ?? { remaining: 0, count: 0 };
+        totals.set(balance.customerId, { remaining: Math.round((current.remaining + balance.remaining) * 100) / 100, count: current.count + 1 });
+      });
+      setOpeningByCustomer(totals);
+    };
+
     void Promise.allSettled([
       loadTable("customers", setCustomerRows),
       loadTable("vendors", setVendorRows),
+      loadOpening(),
     ]);
   }, [canViewCreator, reloadKey]);
 
@@ -874,6 +891,7 @@ export default function CRM() {
         title: t("العملاء والموردين"),
         items: [
           { label: t("العملاء"), href: "/crm/customers" },
+          { label: t("أرصدة العملاء الافتتاحية"), href: "/crm/opening-balances" },
           { label: t("الموردين"), href: "/crm/vendors" },
           { label: t("التقارير"), href: "/crm/reports" },
         ],
@@ -1109,9 +1127,23 @@ export default function CRM() {
                   </select>
                 </div>
                 <div>
-                  <label className="text-sm font-medium text-slate-700 text-start block">{t("الرصيد الافتتاحي")}</label>
-                  <input type="text" value={form.openingBalance || "0"} disabled readOnly className="mt-1 w-full h-11 rounded-md border border-slate-200 bg-slate-50 px-3 text-sm text-start text-slate-500" />
-                  <p className="mt-1 text-[11px] text-slate-500 text-start">{t("الرصيد الافتتاحي لا يُعدَّل من هنا: الأرصدة الافتتاحية للعملاء والموردين تُسجَّل بقيد محاسبي حتى تظهر في الدفاتر وكشوف الحساب.")}</p>
+                  <label className="text-sm font-medium text-slate-700 text-start block">{t(isVendors ? "الرصيد الافتتاحي" : "الرصيد الافتتاحي (المتبقي)")}</label>
+                  {isVendors ? (
+                    <>
+                      <input type="text" value={form.openingBalance || "0"} disabled readOnly className="mt-1 w-full h-11 rounded-md border border-slate-200 bg-slate-50 px-3 text-sm text-start text-slate-500" />
+                      <p className="mt-1 text-[11px] text-slate-500 text-start">{t("الرصيد الافتتاحي لا يُعدَّل من هنا: الأرصدة الافتتاحية للعملاء والموردين تُسجَّل بقيد محاسبي حتى تظهر في الدفاتر وكشوف الحساب.")}</p>
+                    </>
+                  ) : (
+                    <>
+                      {/* AR-01: للقراءة فقط من أرصدة العملاء الافتتاحية (المتبقي غير المحصّل) */}
+                      <input type="text" value={formatAmount(String((form.id && openingByCustomer.get(form.id)?.remaining) || 0))} disabled readOnly data-testid="crm-opening-remaining"
+                        className="mt-1 w-full h-11 rounded-md border border-slate-200 bg-slate-50 px-3 text-sm text-start text-slate-500" />
+                      <p className="mt-1 text-[11px] text-slate-500 text-start">
+                        {t("يُعرض من أرصدة العملاء الافتتاحية، ويُسجَّل منها بقيد محاسبي مع الفاتورة الأصلية وتاريخ الاستحقاق.")}{" "}
+                        <Link to={form.id ? `/crm/opening-balances?customer=${encodeURIComponent(form.id)}` : "/crm/opening-balances"} className="font-semibold text-indigo-700 hover:underline">{t("فتح أرصدة العملاء الافتتاحية")}</Link>
+                      </p>
+                    </>
+                  )}
                 </div>
                 <div>
                   <label className="text-sm font-medium text-slate-700 text-start block">{t("حد الائتمان (للعلم فقط)")}</label>
@@ -1318,6 +1350,18 @@ export default function CRM() {
                     {[viewModal.buildingNumber, viewModal.street, viewModal.district, viewModal.city, viewModal.postalCode].map((value) => value.trim()).filter(Boolean).join("، ") || "—"}
                   </p>
                 </div>
+
+                {!isVendors && openingByCustomer.has(viewModal.id) && (
+                  <div data-testid="crm-view-opening">
+                    <p className="text-xs text-muted-foreground">{t("الرصيد الافتتاحي (المتبقي)")}</p>
+                    <p className="text-sm font-medium text-foreground">
+                      {formatAmount(String(openingByCustomer.get(viewModal.id)?.remaining ?? 0))}{" "}
+                      <Link to={`/crm/opening-balances?customer=${encodeURIComponent(viewModal.id)}`} className="text-xs font-semibold text-indigo-700 hover:underline">
+                        {t("عرض الأرصدة")} ({formatNumber(openingByCustomer.get(viewModal.id)?.count ?? 0)})
+                      </Link>
+                    </p>
+                  </div>
+                )}
 
                 {(Number.parseFloat(viewModal.openingBalance) || 0) !== 0 && (
                   <div>

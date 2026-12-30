@@ -119,6 +119,7 @@ const navSubMenus: Record<
   ],
   "/crm": [
     { label: "العملاء", href: "/crm/customers" },
+    { label: "أرصدة العملاء الافتتاحية", href: "/crm/opening-balances" },
     { label: "الموردين", href: "/crm/vendors" },
     { label: "التقارير", href: "/crm/reports" },
   ],
