@@ -2681,6 +2681,21 @@ function InvoiceForm({
         );
       }
 
+      // IN-01: من 2027 الترقيم سنوي INV-YYYY-0001 ويبدأ من 0001 كل سنة. هنا معاينة فقط؛ الرقم النهائي من القاعدة عند الحفظ
+      const invoiceYear = riyadhDateString().slice(0, 4);
+      if (Number(invoiceYear) >= 2027) {
+        const { data } = await supabase
+          .from("sales_invoices")
+          .select("id")
+          .like("id", `INV-${invoiceYear}-%`)
+          .order("created_at", { ascending: false })
+          .limit(1);
+        const latestNumber = Number(String(data?.[0]?.id ?? "").split("-")[2]) || 0;
+        setInvoiceNumber(`INV-${invoiceYear}-${String(latestNumber + 1).padStart(4, "0")}`);
+        setDefaultsReady(true);
+        return;
+      }
+
       const { data } = await supabase
         .from("sales_invoices")
         .select("id")
