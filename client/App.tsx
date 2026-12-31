@@ -122,6 +122,7 @@ import HRPermissionsAddRole from "./pages/HRPermissionsAddRole";
 import HRSpecialUser from "./pages/HRSpecialUser";
 import CRM from "./pages/CRM";
 import CustomerOpeningBalances from "./pages/CustomerOpeningBalances";
+import VendorOpeningBalances from "./pages/VendorOpeningBalances";
 import ExpenseManagement from "./pages/ExpenseManagement";
 import ChartOfAccounts from "./pages/ChartOfAccounts";
 import ManualJournals from "./pages/ManualJournals";
@@ -132,6 +133,7 @@ import Tax from "./pages/Tax";
 import BankAccounts from "./pages/BankAccounts";
 import Treasuries from "./pages/Treasuries";
 import TaxReports from "./pages/TaxReports";
+import ZatcaLinkStatus from "./pages/ZatcaLinkStatus";
 import AccountingReports from "./pages/AccountingReports";
 import AccountantWorkspace from "./pages/AccountantWorkspace";
 import AIAssistant from "./pages/AIAssistant";
@@ -326,6 +328,7 @@ const App = () => (
           <Route path="/crm/vendors" element={<CRM />} />
           <Route path="/crm/reports" element={<CRM />} />
           <Route path="/crm/opening-balances" element={<CustomerOpeningBalances />} />
+          <Route path="/crm/vendor-opening-balances" element={<VendorOpeningBalances />} />
           <Route path="/expenses" element={<ChartOfAccounts />} />
           <Route path="/expenses/treasuries" element={<Treasuries />} />
           <Route path="/expenses/bank-accounts" element={<BankAccounts />} />
@@ -339,6 +342,7 @@ const App = () => (
           <Route path="/expenses/accountant" element={<AccountantWorkspace />} />
           <Route path="/expenses/tax" element={<Tax />} />
           <Route path="/expenses/tax-reports" element={<TaxReports />} />
+          <Route path="/expenses/zatca-status" element={<ZatcaLinkStatus />} />
           {/* إدارة المستخدمين والأدوار وسجل النشاط في الموارد البشرية فقط */}
           <Route path="/users" element={<Navigate to="/hr/permissions/special-user" replace />} />
           <Route path="/users/roles" element={<Navigate to="/hr/permissions/roles" replace />} />

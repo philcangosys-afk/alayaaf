@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { toast } from "@/hooks/use-toast";
 import { useRolePermissions } from "@/hooks/useRolePermissions";
 import { canManagePerm } from "@/lib/authSession";
+import { allowedFor, parsePostingError, postingProblems, problemText, type AccountKind } from "@/lib/postingRules";
 
 type Account = { code: string; name_ar: string; parent_code: string | null };
 type Defaults = {
@@ -37,6 +38,10 @@ export default function AccountingSettings() {
   const [error, setError] = useState("");
   const [editingId, setEditingId] = useState<string | null | undefined>(undefined);
   const [periodName, setPeriodName] = useState("");
+  // PR-01: نوع كل حساب (صنفه من الشجرة واستعماله الخاص) لتصفية القوائم؛ null قبل تطبيق ملف PR-01 فيبقى الفحص القديم بأول رقم
+  const [kinds, setKinds] = useState<Map<string, AccountKind> | null>(null);
+  const [groupCodes, setGroupCodes] = useState<Set<string>>(new Set());
+  const [fixedCodes, setFixedCodes] = useState<{ grniAccountCode: string; payrollAdvancesAccountCode: string }>({ grniAccountCode: "", payrollAdvancesAccountCode: "" });
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
 
@@ -44,13 +49,20 @@ export default function AccountingSettings() {
     setLoading(true); setError("");
     const [accountResult, ruleResult, periodResult] = await Promise.all([
       supabase.from("accounting_accounts").select("code, name_ar, parent_code").order("code"),
-      supabase.from("accounting_posting_rules").select("receivable_account_code, revenue_account_code, output_vat_account_code, payable_account_code, purchase_account_code, input_vat_account_code, inventory_shortage_account_code, inventory_surplus_account_code, payroll_expense_account_code, payroll_payable_account_code, payroll_social_insurance_account_code, payroll_deductions_account_code").eq("rule_code", "sales_default").eq("active", true).maybeSingle(),
+      supabase.from("accounting_posting_rules").select("receivable_account_code, revenue_account_code, output_vat_account_code, payable_account_code, purchase_account_code, input_vat_account_code, inventory_shortage_account_code, inventory_surplus_account_code, payroll_expense_account_code, payroll_payable_account_code, payroll_social_insurance_account_code, payroll_deductions_account_code, grni_account_code, payroll_advances_account_code").eq("rule_code", "sales_default").eq("active", true).maybeSingle(),
       supabase.from("accounting_fiscal_periods").select("id, name, date_from, date_to, status, closed_at").order("date_from", { ascending: false }),
     ]);
     const firstError = accountResult.error ?? ruleResult.error ?? periodResult.error;
     if (firstError) { setError(firstError.message); setLoading(false); return; }
     const allAccounts = (accountResult.data ?? []) as Account[];
     setAccounts(allAccounts.filter((account) => !allAccounts.some((child) => child.parent_code === account.code)));
+    setGroupCodes(new Set(allAccounts.map((account) => account.parent_code ?? "").filter(Boolean)));
+    const kindResult = await supabase.rpc("accounting_posting_account_kinds");
+    setKinds(kindResult.error ? null : new Map(((kindResult.data ?? []) as AccountKind[]).map((kind) => [kind.code, kind])));
+    if (ruleResult.data) setFixedCodes({
+      grniAccountCode: String(ruleResult.data.grni_account_code ?? ""),
+      payrollAdvancesAccountCode: String(ruleResult.data.payroll_advances_account_code ?? ""),
+    });
     if (ruleResult.data) setDefaults({
       receivableAccountCode: String(ruleResult.data.receivable_account_code), revenueAccountCode: String(ruleResult.data.revenue_account_code),
       outputVatAccountCode: String(ruleResult.data.output_vat_account_code), payableAccountCode: String(ruleResult.data.payable_account_code),
@@ -71,12 +83,21 @@ export default function AccountingSettings() {
   const accountOptions = (prefix: string) => accounts.filter((account) => account.code.startsWith(prefix));
   const setDefault = (key: keyof Defaults, value: string) => setDefaults((current) => ({ ...current, [key]: value }));
 
+  const problems = kinds ? postingProblems({ ...defaults, ...fixedCodes }, kinds, groupCodes) : [];
+  const problemOf = (field: string) => problems.find((problem) => problem.field === field);
+
   const saveDefaults = async () => {
     if (Object.values(defaults).some((value) => !value)) { setError(t("اختر جميع حسابات الترحيل الافتراضية")); return; }
+    if (problems.length > 0) { setError(t("صحّح الحسابات المؤشَّر عليها بالأحمر قبل الحفظ")); return; }
     setBusy(true); setError("");
     const { error: saveError } = await supabase.rpc("save_accounting_posting_defaults", { p_defaults: defaults });
     setBusy(false);
-    if (saveError) { setError(saveError.message); return; }
+    if (saveError) {
+      const problem = parsePostingError(saveError.message);
+      setError(problem ? problemText(problem, t)
+        : saveError.message.includes("ACCOUNTING_SETTINGS_PERMISSION_REQUIRED") ? t("حفظ حسابات الترحيل يتطلب صلاحية إعدادات المحاسبة") : saveError.message);
+      return;
+    }
     toast({ title: t("تم حفظ حسابات الترحيل الافتراضية") });
     await load();
   };
@@ -121,9 +142,24 @@ export default function AccountingSettings() {
     toast({ title: t("تم حذف الفترة المالية") }); await load();
   };
 
-  const AccountSelect = ({ label, field, prefix }: { label: string; field: keyof Defaults; prefix: string }) => (
-    <label className="text-xs text-slate-600">{label}<select value={defaults[field]} onChange={(event) => setDefault(field, event.target.value)} disabled={!canManage} className="mt-1 h-10 w-full rounded border px-2 text-sm disabled:bg-slate-100"><option value="">{t("اختر حسابًا طرفيًا")}</option>{accountOptions(prefix).map((account) => <option key={account.code} value={account.code}>{account.code} — {account.name_ar}</option>)}</select></label>
-  );
+  const AccountSelect = ({ label, field, prefix }: { label: string; field: keyof Defaults; prefix: string }) => {
+    // PR-01: القائمة لا تعرض إلا الحسابات المناسبة للدور؛ والحساب الحالي غير المناسب يبقى ظاهرًا ومؤشَّرًا عليه
+    const options = kinds ? accounts.filter((account) => allowedFor(field, kinds.get(account.code))) : accountOptions(prefix);
+    const current = defaults[field];
+    const currentAccount = current && !options.some((account) => account.code === current) ? accounts.find((account) => account.code === current) ?? { code: current, name_ar: "", parent_code: null } : null;
+    const problem = problemOf(field);
+    return (
+      <label className="text-xs text-slate-600" data-testid={`posting-${field}`}>{label}
+        <select value={current} onChange={(event) => setDefault(field, event.target.value)} disabled={!canManage}
+          className={`mt-1 h-10 w-full rounded border px-2 text-sm disabled:bg-slate-100 ${problem ? "border-red-400 bg-red-50" : ""}`}>
+          <option value="">{t("اختر حسابًا طرفيًا")}</option>
+          {currentAccount && <option value={currentAccount.code}>{currentAccount.code} — {currentAccount.name_ar} ({t("غير مناسب")})</option>}
+          {options.map((account) => <option key={account.code} value={account.code}>{account.code} — {account.name_ar}</option>)}
+        </select>
+        {problem && <span className="mt-1 block text-[11px] font-medium text-red-600" data-testid="posting-problem">{problemText(problem, t)}</span>}
+      </label>
+    );
+  };
 
   return (
     <Layout>
@@ -132,7 +168,8 @@ export default function AccountingSettings() {
         {error && <div className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
 
         <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold">{t("حسابات الترحيل الافتراضية")}</h2><p className="text-xs text-slate-500">{t("تستخدمها قيود المبيعات والمشتريات والضريبة وتسويات المخزون. الحسابات التجميعية غير متاحة.")}</p></div><div className="rounded bg-slate-100 px-3 py-2 text-xs font-semibold">{t("العملة الأساسية")}: SAR — {t("ريال سعودي")}</div></div>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold">{t("حسابات الترحيل الافتراضية")}</h2><p className="text-xs text-slate-500">{t("تستخدمها قيود المبيعات والمشتريات والضريبة وتسويات المخزون. الحسابات التجميعية غير متاحة.")}</p>{kinds && <p className="mt-1 text-xs text-slate-500">{t("كل دور يقبل حسابات من صنفه في الشجرة فقط، ولا تُقبل الخزائن والبنوك وصناديق نقاط البيع والأصول الثابتة ومخزون الأصناف، ولكل دور حساب مستقل إلا ضريبة المخرجات والمدخلات.")}</p>}</div><div className="rounded bg-slate-100 px-3 py-2 text-xs font-semibold">{t("العملة الأساسية")}: SAR — {t("ريال سعودي")}</div></div>
+          {!loading && problems.length > 0 && <div className="mb-4 rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-testid="posting-problems-banner">{t("في حسابات الترحيل حسابات غير مناسبة (مؤشَّر عليها بالأحمر). صحّحها ثم احفظ؛ لا تُحفظ الإعدادات وفيها حساب غير مناسب.")}</div>}
           {loading ? <div className="py-10 text-center">{t("جاري التحميل...")}</div> : <><div className="grid gap-4 md:grid-cols-3"><AccountSelect label={t("ذمم العملاء")} field="receivableAccountCode" prefix="1" /><AccountSelect label={t("إيرادات المبيعات")} field="revenueAccountCode" prefix="4" /><AccountSelect label={t("ضريبة المخرجات")} field="outputVatAccountCode" prefix="2" /><AccountSelect label={t("ذمم الموردين")} field="payableAccountCode" prefix="2" /><AccountSelect label={t("المشتريات والمصروفات")} field="purchaseAccountCode" prefix="5" /><AccountSelect label={t("ضريبة المدخلات")} field="inputVatAccountCode" prefix="2" /><AccountSelect label={t("مصروف عجز المخزون")} field="inventoryShortageAccountCode" prefix="5" /><AccountSelect label={t("إيراد فائض المخزون")} field="inventorySurplusAccountCode" prefix="4" /><AccountSelect label={t("مصروف الرواتب والأجور")} field="payrollExpenseAccountCode" prefix="5" /><AccountSelect label={t("رواتب مستحقة غير مدفوعة")} field="payrollPayableAccountCode" prefix="2" /><AccountSelect label={t("التأمينات الاجتماعية المستحقة")} field="payrollSocialInsuranceAccountCode" prefix="2" /><AccountSelect label={t("استقطاعات الموظفين المستحقة")} field="payrollDeductionsAccountCode" prefix="2" /></div><div className="mt-4 flex justify-end"><button onClick={() => void saveDefaults()} disabled={busy || !canManage} className="inline-flex items-center gap-2 rounded bg-indigo-700 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{t("حفظ إعدادات الترحيل")}</button></div></>}
         </section>
 

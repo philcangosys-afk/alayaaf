@@ -59,6 +59,9 @@ export default function Settings() {
           <a href="/zatca/settings" className="inline-flex rounded-xl border border-border/50 bg-white px-5 py-2.5 font-bold text-foreground transition-colors hover:bg-muted/50">
             {t("إعدادات ZATCA")}
           </a>
+          <a href="/expenses/zatca-status" className="inline-flex rounded-xl border border-border/50 bg-white px-5 py-2.5 font-bold text-foreground transition-colors hover:bg-muted/50">
+            {t("حالة الربط مع الهيئة")}
+          </a>
           <a href="/expenses/settings" className="inline-flex rounded-xl border border-border/50 bg-white px-5 py-2.5 font-bold text-foreground transition-colors hover:bg-muted/50">
             {t("إعدادات المحاسبة")}
           </a>

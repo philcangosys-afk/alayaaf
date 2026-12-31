@@ -271,6 +271,11 @@ export const REFERENCE_TYPE_LABELS: Record<string, string> = {
   customer_opening_balance_reversal: "إلغاء رصيد افتتاحي لعميل",
   customer_opening_receipt: "سند قبض رصيد افتتاحي",
   customer_opening_receipt_reversal: "إلغاء سند قبض رصيد افتتاحي",
+  // AP-01: أرصدة الموردين الافتتاحية وسندات صرفها
+  vendor_opening_balance: "رصيد افتتاحي لمورد",
+  vendor_opening_balance_reversal: "إلغاء رصيد افتتاحي لمورد",
+  vendor_opening_payment: "سند صرف رصيد افتتاحي",
+  vendor_opening_payment_reversal: "إلغاء سند صرف رصيد افتتاحي",
 };
 
 /** رسائل أخطاء الخزائن بالعربية (تُترجم بـ t عند العرض) */

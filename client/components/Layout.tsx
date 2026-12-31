@@ -121,6 +121,7 @@ const navSubMenus: Record<
     { label: "العملاء", href: "/crm/customers" },
     { label: "أرصدة العملاء الافتتاحية", href: "/crm/opening-balances" },
     { label: "الموردين", href: "/crm/vendors" },
+    { label: "أرصدة الموردين الافتتاحية", href: "/crm/vendor-opening-balances" },
     { label: "التقارير", href: "/crm/reports" },
   ],
   "/expenses": [
@@ -134,6 +135,7 @@ const navSubMenus: Record<
     { label: "مساحة عمل المحاسب", href: "/expenses/accountant" },
     { label: "حساب الضرائب", href: "/expenses/tax" },
     { label: "تقارير ضريبية", href: "/expenses/tax-reports" },
+    { label: "حالة الربط مع الهيئة", href: "/expenses/zatca-status" },
     { label: "إعدادات المحاسبة", href: "/expenses/settings" },
   ],
   "/ai": [{ label: "المساعد الذكي", href: "/ai/assistant" }],

@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { selectAllRows } from "@/lib/ledgerData";
 import { useI18n } from "@/i18n";
 import { PENDING_STATUSES } from "@/lib/hrStatus";
+import { loadHrAlerts, type HrAlerts } from "@/lib/hrAlerts";
 import AiAgentPanel from "@/components/ai/AiAgentPanel";
 import {
   TrendingUp,
@@ -78,11 +79,26 @@ export default function Dashboard() {
   const canViewCustomers = checkPerm(livePerms, "crm.customers", "crm.customers.view", "module.crm");
   // AI-01: المساعد الذكي لمن يملك صلاحيته (والدالة تتحقق من نطاقه في الخادم)
   const canUseAi = checkPerm(livePerms, "ai.assistant", "module.ai");
+  // تنبيهات الموارد البشرية نفسها التي في لوحتها (الوثائق والحضور) لمن يملك صلاحية الموارد البشرية
+  const canViewHr = checkPerm(livePerms, "module.hr");
 
   const [kpis, setKpis] = useState<KpiData>({ totalSales: 0, totalPurchases: 0, invoiceCount: 0, activeCustomers: 0 });
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [alerts, setAlerts] = useState<AlertData>({ pendingInvoices: 0, unpaidPurchases: 0, pendingLeaves: 0 });
   const [loading, setLoading] = useState(true);
+  const [hrAlerts, setHrAlerts] = useState<HrAlerts | null>(null);
+  const [hrLoading, setHrLoading] = useState(false);
+
+  useEffect(() => {
+    if (!canViewHr) { setHrAlerts(null); return; }
+    let active = true;
+    setHrLoading(true);
+    loadHrAlerts(t)
+      .then((result) => { if (active) setHrAlerts(result); })
+      .catch((error) => { console.error("Dashboard HR alerts error:", error); if (active) setHrAlerts(null); })
+      .finally(() => { if (active) setHrLoading(false); });
+    return () => { active = false; };
+  }, [canViewHr]);
 
   useEffect(() => {
     const load = async () => {
@@ -323,7 +339,32 @@ export default function Dashboard() {
               {alerts.pendingLeaves > 0 && (
                 <AlertItem color="amber" title={t("طلبات إجازة معلقة")} desc={`${formatNumber(alerts.pendingLeaves)} ${t("طلب بانتظار الموافقة")}`} />
               )}
-              {alerts.pendingInvoices === 0 && alerts.unpaidPurchases === 0 && alerts.pendingLeaves === 0 && (
+              {/* تنبيهات الموارد البشرية: المصدر نفسه الذي في لوحة الموارد البشرية */}
+              {hrAlerts && hrAlerts.errors.length > 0 && (
+                <AlertItem color="red" title={t("تعذر تحميل تنبيهات الموارد البشرية")} desc={hrAlerts.errors.join(" — ")} />
+              )}
+              {hrAlerts && hrAlerts.documentsTotal > 0 && (
+                <Link to="/hr" className="block" data-testid="dashboard-hr-documents">
+                  <AlertItem color="red" title={t("وثائق وعقود منتهية أو تنتهي خلال 30 يومًا")}
+                    desc={`${formatNumber(hrAlerts.documentsTotal)} ${t("وثيقة")}${hrAlerts.documentsExpired > 0 ? ` — ${t("منها")} ${formatNumber(hrAlerts.documentsExpired)} ${t("منتهية")}` : ""}`} />
+                </Link>
+              )}
+              {hrAlerts?.attendance && hrAlerts.attendance.notRegisteredToday > 0 && (
+                <Link to="/hr" className="block" data-testid="dashboard-hr-attendance">
+                  <AlertItem color="amber" title={t("لم يسجلوا حضورًا حتى الآن")}
+                    desc={`${formatNumber(hrAlerts.attendance.notRegisteredToday)} ${t("من")} ${formatNumber(hrAlerts.attendance.requiredCount)} ${t("مطلوب حضورهم اليوم بلا سجل حضور")}`} />
+                </Link>
+              )}
+              {hrAlerts?.attendance && hrAlerts.attendance.absentToday > 0 && (
+                <AlertItem color="red" title={t("غياب اليوم")} desc={`${formatNumber(hrAlerts.attendance.absentToday)} ${t("موظف غائب اليوم")}`} />
+              )}
+              {hrAlerts?.attendance && hrAlerts.attendance.lateToday > 0 && (
+                <AlertItem color="amber" title={t("تأخير اليوم")} desc={`${formatNumber(hrAlerts.attendance.lateToday)} ${t("موظف متأخر اليوم")}`} />
+              )}
+              {hrLoading && <p className="text-xs text-muted-foreground text-center">{t("جاري تحميل تنبيهات الموارد البشرية...")}</p>}
+              {!hrLoading && alerts.pendingInvoices === 0 && alerts.unpaidPurchases === 0 && alerts.pendingLeaves === 0
+                && (!hrAlerts || (hrAlerts.errors.length === 0 && hrAlerts.documentsTotal === 0
+                  && !(hrAlerts.attendance && (hrAlerts.attendance.notRegisteredToday > 0 || hrAlerts.attendance.absentToday > 0 || hrAlerts.attendance.lateToday > 0)))) && (
                 <p className="text-sm text-muted-foreground text-center py-2">{t("لا توجد تنبيهات حالياً")}</p>
               )}
             </div>
