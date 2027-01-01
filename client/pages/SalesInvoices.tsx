@@ -2103,10 +2103,10 @@ function InvoiceEdit({
               <thead>
                 <tr className="text-slate-600 border-b border-slate-200">
                   <th className="pb-2 font-medium w-16 text-center"></th>
-                  <th className="pb-2 font-medium w-32">{t("الإجمالي قبل الضريبة")}</th>
+                  <th className="pb-2 font-medium w-36">{t("الإجمالي قبل الضريبة")}</th>
                   <th className="pb-2 font-medium w-24">{t("الضريبة")}</th>
                   <th className="pb-2 font-medium w-20">{t("خصم")}</th>
-                  <th className="pb-2 font-medium w-24">{t("سعر الوحدة *")}</th>
+                  <th className="pb-2 font-medium w-36">{t("سعر الوحدة *")}</th>
                   <th className="pb-2 font-medium w-20">{t("الكمية *")}</th>
                   <th className="pb-2 font-medium w-52">
                     {t("حساب الإيراد *")}
@@ -2157,6 +2157,7 @@ function InvoiceEdit({
                             updateItem(item.id, { discount: value })
                           }
                           maxDecimals={MONEY_DECIMALS}
+                          minDecimals={2}
                           emptyWhenZero
                           placeholder="0"
                           data-testid="line-discount"
@@ -2170,6 +2171,7 @@ function InvoiceEdit({
                             updateItem(item.id, { unitPrice: value })
                           }
                           maxDecimals={PRICE_DECIMALS}
+                          minDecimals={2}
                           emptyWhenZero
                           placeholder="0.00"
                           data-testid="line-unitPrice"
@@ -3331,10 +3333,10 @@ function InvoiceForm({
               <thead>
                 <tr className="text-slate-600 border-b border-slate-200">
                   <th className="pb-2 font-medium w-16 text-center"></th>
-                  <th className="pb-2 font-medium w-32">{t("الإجمالي قبل الضريبة")}</th>
+                  <th className="pb-2 font-medium w-36">{t("الإجمالي قبل الضريبة")}</th>
                   <th className="pb-2 font-medium w-24">{t("الضريبة")}</th>
                   <th className="pb-2 font-medium w-20">{t("خصم")}</th>
-                  <th className="pb-2 font-medium w-24">{t("سعر الوحدة *")}</th>
+                  <th className="pb-2 font-medium w-36">{t("سعر الوحدة *")}</th>
                   <th className="pb-2 font-medium w-20">{t("الكمية *")}</th>
                   <th className="pb-2 font-medium w-52">
                     {t("حساب الإيراد *")}
@@ -3393,6 +3395,7 @@ function InvoiceForm({
                             updateItem(item.id, { discount: value })
                           }
                           maxDecimals={MONEY_DECIMALS}
+                          minDecimals={2}
                           emptyWhenZero
                           placeholder="0"
                           data-testid="line-discount"
@@ -3406,6 +3409,7 @@ function InvoiceForm({
                             updateItem(item.id, { unitPrice: value })
                           }
                           maxDecimals={PRICE_DECIMALS}
+                          minDecimals={2}
                           emptyWhenZero
                           placeholder="0.00"
                           data-testid="line-unitPrice"

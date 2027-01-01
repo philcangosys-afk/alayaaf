@@ -1,5 +1,6 @@
 import { useEffect, useState, type InputHTMLAttributes } from "react";
 import {
+  finishDecimalDraft,
   formatDecimal,
   isDecimalDraft,
   normalizeDecimalText,
@@ -13,6 +14,8 @@ type Props = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | 
   maxDecimals: number;
   /** يعرض الصفر خانة فارغة (للسعر والخصم) */
   emptyWhenZero?: boolean;
+  /** أقل عدد خانات بعد الفاصلة في العرض (2 للمبالغ: 10.00)؛ ما كتبه المستخدم يبقى بخاناته */
+  minDecimals?: number;
 };
 
 /**
@@ -24,16 +27,17 @@ export default function DecimalInput({
   onValueChange,
   maxDecimals,
   emptyWhenZero = false,
+  minDecimals = 0,
   onBlur,
   onFocus,
   ...rest
 }: Props) {
-  const display = (next: number) => (emptyWhenZero && !next ? "" : formatDecimal(next, maxDecimals));
+  const display = (next: number) => (emptyWhenZero && !next ? "" : formatDecimal(next, maxDecimals, minDecimals));
   const [draft, setDraft] = useState(() => display(value));
 
   // قيمة جاءت من خارج الخانة (تحديث السعر من الإجمالي، أو اختيار صنف): تُعرض كما هي
   useEffect(() => {
-    if (Math.abs(parseDecimalDraft(draft) - value) > 1e-9) setDraft(display(value));
+    if (Math.abs(parseDecimalDraft(draft) - value) > 1e-12) setDraft(display(value));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
@@ -55,7 +59,9 @@ export default function DecimalInput({
         onFocus?.(event);
       }}
       onBlur={(event) => {
-        setDraft(display(parseDecimalDraft(draft)));
+        // الرقم كما كتبه المستخدم (63.000008 و63.50 تبقى كما هي)، بلا نقطة معلّقة
+        const value = parseDecimalDraft(draft);
+        setDraft(emptyWhenZero && !value ? "" : finishDecimalDraft(draft, minDecimals) || display(value));
         onBlur?.(event);
       }}
     />

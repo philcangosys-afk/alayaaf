@@ -4,7 +4,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import DecimalInput from "@/components/sales/DecimalInput";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { MONEY_DECIMALS } from "@/lib/invoiceLineMath";
+import { MONEY_DECIMALS, inclusiveOf, netForInclusive } from "@/lib/invoiceLineMath";
 import { computeCart, fromCents, lineTotalOptions, type CartLine } from "@/lib/pos";
 import { num, useMoney } from "@/components/pos/PosUi";
 
@@ -17,8 +17,11 @@ type Props = {
   onApply: (changes: Partial<Pick<CartLine, "unitPrice" | "quantity">>) => void;
 };
 
+/** ضريبة القيمة المضافة في نقاط البيع */
+const VAT_PERCENT = 15;
+
 /**
- * POS-02: تعديل إجمالي البند في شاشة البيع (مثل الأستاذ وفاتورة المبيعات): يُكتب إجمالي البند بعد خصمه وقبل الضريبة،
+ * POS-02: تعديل إجمالي البند في شاشة البيع (مثل الأستاذ وفاتورة المبيعات): يُكتب إجمالي البند بعد خصمه قبل الضريبة أو شاملها،
  * فيُوزَّع على الكمية (تحديث السعر بست خانات) أو يُحسب منه عدد الوحدات بالسعر الحالي (تحديث الكمية بثلاث خانات).
  */
 export default function PosLineTotalEditor({ line, canPrice, disabled = false, onOpen, onApply }: Props) {
@@ -26,6 +29,9 @@ export default function PosLineTotalEditor({ line, canPrice, disabled = false, o
   const money = useMoney();
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState(0);
+  const [inclusive, setInclusive] = useState(0);
+  // آخر مبلغ كتبه المستخدم: قبل الضريبة أو شاملها (الآخر يُحسب منه)
+  const [typed, setTyped] = useState<"net" | "inclusive">("net");
   const [mode, setMode] = useState<"price" | "quantity">("price");
 
   // مبلغ البند الحالي بعد خصمه (قبل خصم الفاتورة والضريبة)
@@ -48,6 +54,9 @@ export default function PosLineTotalEditor({ line, canPrice, disabled = false, o
 
   const differs = (option: { resultCents: number } | null) =>
     option && option.resultCents !== targetCents ? ` — ${t("الإجمالي")} ${money(fromCents(option.resultCents))}` : "";
+  // المبلغ شامل الضريبة الذي كُتب ولا يطابقه مبلغ بالهللة تمامًا: يُعرض الأقرب
+  const inclusiveResult = inclusiveOf(amount, VAT_PERCENT);
+  const inclusiveOff = typed === "inclusive" && Math.abs(inclusiveResult - inclusive) > 0.001;
 
   return (
     <Popover
@@ -55,6 +64,8 @@ export default function PosLineTotalEditor({ line, canPrice, disabled = false, o
       onOpenChange={(next) => {
         if (next) {
           setAmount(fromCents(currentCents));
+          setInclusive(inclusiveOf(fromCents(currentCents), VAT_PERCENT));
+          setTyped("net");
           setMode(canPrice ? "price" : "quantity");
           onOpen?.();
         }
@@ -87,12 +98,38 @@ export default function PosLineTotalEditor({ line, canPrice, disabled = false, o
             <DecimalInput
               autoFocus
               value={amount}
-              onValueChange={setAmount}
+              onValueChange={(value) => {
+                setTyped("net");
+                setAmount(value);
+                setInclusive(inclusiveOf(value, VAT_PERCENT));
+              }}
               maxDecimals={MONEY_DECIMALS}
+              minDecimals={2}
               dir="ltr"
               data-testid="pos-line-total-input"
               className={cn("h-10 w-full rounded-lg border border-slate-300 px-3 text-center text-base font-bold text-slate-900 focus:border-[#0f6b63] focus:outline-none focus:ring-2 focus:ring-[#0f6b63]/15", num)}
             />
+          </label>
+          <label className="block space-y-1 text-xs font-medium text-slate-600">
+            <span>{t("إجمالي البند شامل الضريبة")}</span>
+            <DecimalInput
+              value={inclusive}
+              onValueChange={(value) => {
+                setTyped("inclusive");
+                setInclusive(value);
+                setAmount(netForInclusive(value, VAT_PERCENT).net);
+              }}
+              maxDecimals={MONEY_DECIMALS}
+              minDecimals={2}
+              dir="ltr"
+              data-testid="pos-line-total-inclusive-input"
+              className={cn("h-10 w-full rounded-lg border border-slate-300 px-3 text-center text-base font-bold text-slate-900 focus:border-[#0f6b63] focus:outline-none focus:ring-2 focus:ring-[#0f6b63]/15", num)}
+            />
+            {inclusiveOff && (
+              <span className={cn("block text-[11px] font-normal text-amber-700", num)}>
+                {t("أقرب مبلغ شامل للضريبة بالهللة")}: {money(inclusiveResult)}
+              </span>
+            )}
           </label>
           <div className="space-y-1.5 text-sm">
             <label className={cn("flex items-start gap-2", !price && "opacity-50")}>

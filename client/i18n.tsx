@@ -7921,6 +7921,12 @@ Object.assign(translations, {
   "الرقم النهائي يصدر عند إتمام البيع، والتسلسل مشترك مع فواتير المبيعات": "The final number is issued when the sale is completed; the sequence is shared with sales invoices",
 });
 
+// POS-03: كسور الهللات مفتوحة، وإجمالي البند شامل الضريبة (فواتير المبيعات ونقاط البيع)
+Object.assign(translations, {
+  "إجمالي البند شامل الضريبة": "Line total including VAT",
+  "أقرب مبلغ شامل للضريبة بالهللة": "Closest VAT-inclusive amount in halalas",
+});
+
 export function useI18n() {
   const value = useContext(I18nContext);
   if (!value) throw new Error("useI18n must be used inside I18nProvider");

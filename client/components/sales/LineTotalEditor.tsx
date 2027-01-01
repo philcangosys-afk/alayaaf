@@ -6,7 +6,9 @@ import { useI18n } from "@/i18n";
 import {
   MONEY_DECIMALS,
   formatDecimal,
+  inclusiveOf,
   lineNet,
+  netForInclusive,
   priceForLineTotal,
   quantityForLineTotal,
 } from "@/lib/invoiceLineMath";
@@ -25,15 +27,19 @@ type Props = {
 };
 
 /**
- * إجمالي البند قبل الضريبة مع زر تعديل (مثل الأستاذ): يُكتب الإجمالي فيُوزَّع على الكمية
- * (تحديث السعر)، أو يُحسب منه عدد الوحدات بالسعر الحالي (تحديث الكمية).
+ * إجمالي البند قبل الضريبة وشاملها مع زر تعديل (مثل الأستاذ): يُكتب الإجمالي قبل الضريبة أو شاملها،
+ * فيُوزَّع على الكمية (تحديث السعر)، أو يُحسب منه عدد الوحدات بالسعر الحالي (تحديث الكمية).
  */
 export default function LineTotalEditor({ line, onApply, disabled = false }: Props) {
   const { t, formatNumber } = useI18n();
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState(0);
+  const [inclusive, setInclusive] = useState(0);
+  // آخر مبلغ كتبه المستخدم: قبل الضريبة أو شاملها (الآخر يُحسب منه)
+  const [typed, setTyped] = useState<"net" | "inclusive">("net");
   const [mode, setMode] = useState<"price" | "quantity">("price");
 
+  const taxPercent = Number(line.taxPercent) || 0;
   const current = lineNet(line);
   const price = priceForLineTotal(amount, line);
   const quantity = quantityForLineTotal(amount, line);
@@ -43,6 +49,9 @@ export default function LineTotalEditor({ line, onApply, disabled = false }: Pro
   const canApply = effectiveMode === "price" ? canPrice : canQuantity;
   const money = (value: number) =>
     formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // المبلغ شامل الضريبة الذي كُتب ولا يطابقه مبلغ بالهللة تمامًا: يُعرض الأقرب
+  const inclusiveResult = inclusiveOf(amount, taxPercent);
+  const inclusiveOff = typed === "inclusive" && Math.abs(inclusiveResult - inclusive) > 0.001;
 
   const apply = () => {
     if (!canApply) return;
@@ -53,14 +62,23 @@ export default function LineTotalEditor({ line, onApply, disabled = false }: Pro
 
   return (
     <div className="flex h-10 w-full items-center gap-1 rounded-xl border border-border/40 bg-muted/30 px-2 text-sm">
-      <span className="flex-1 text-start tabular-nums" data-testid="line-total">
-        {money(current)}
+      <span className="flex min-w-0 flex-1 flex-col text-start leading-tight">
+        <span className="tabular-nums" data-testid="line-total">
+          {money(current)}
+        </span>
+        {taxPercent > 0 && (
+          <span className="truncate text-[10px] text-muted-foreground tabular-nums" data-testid="line-total-inclusive">
+            {t("شامل الضريبة")} {money(inclusiveOf(current, taxPercent))}
+          </span>
+        )}
       </span>
       <Popover
         open={open}
         onOpenChange={(next) => {
           if (next) {
             setAmount(current);
+            setInclusive(inclusiveOf(current, taxPercent));
+            setTyped("net");
             setMode("price");
           }
           setOpen(next);
@@ -78,7 +96,7 @@ export default function LineTotalEditor({ line, onApply, disabled = false }: Pro
             <Pencil className="h-3.5 w-3.5" />
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-64 space-y-3 p-3" data-testid="line-total-popover">
+        <PopoverContent align="start" className="w-72 space-y-3 p-3" data-testid="line-total-popover">
           <form
             className="space-y-3"
             onSubmit={(event) => {
@@ -91,12 +109,39 @@ export default function LineTotalEditor({ line, onApply, disabled = false }: Pro
               <DecimalInput
                 autoFocus
                 value={amount}
-                onValueChange={setAmount}
+                onValueChange={(value) => {
+                  setTyped("net");
+                  setAmount(value);
+                  setInclusive(inclusiveOf(value, taxPercent));
+                }}
                 maxDecimals={MONEY_DECIMALS}
+                minDecimals={2}
                 data-testid="line-total-input"
                 className="h-9 w-full rounded-lg border border-border/60 px-2 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
             </label>
+            {taxPercent > 0 && (
+              <label className="block space-y-1 text-xs font-medium text-muted-foreground">
+                <span>{t("إجمالي البند شامل الضريبة")}</span>
+                <DecimalInput
+                  value={inclusive}
+                  onValueChange={(value) => {
+                    setTyped("inclusive");
+                    setInclusive(value);
+                    setAmount(netForInclusive(value, taxPercent).net);
+                  }}
+                  maxDecimals={MONEY_DECIMALS}
+                  minDecimals={2}
+                  data-testid="line-total-inclusive-input"
+                  className="h-9 w-full rounded-lg border border-border/60 px-2 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                />
+                {inclusiveOff && (
+                  <span className="block text-[11px] font-normal text-amber-700 tabular-nums">
+                    {t("أقرب مبلغ شامل للضريبة بالهللة")}: {money(inclusiveResult)}
+                  </span>
+                )}
+              </label>
+            )}
             <div className="space-y-1.5 text-sm">
               <label className="flex items-center gap-2">
                 <input
@@ -108,7 +153,7 @@ export default function LineTotalEditor({ line, onApply, disabled = false }: Pro
                 />
                 <span>
                   {t("تحديث السعر")}
-                  {canPrice ? ` (${formatDecimal(price, 6)})` : ""}
+                  {canPrice ? ` (${formatDecimal(price, 6, 2)})` : ""}
                 </span>
               </label>
               <label className={`flex items-center gap-2 ${canQuantity ? "" : "opacity-50"}`}>

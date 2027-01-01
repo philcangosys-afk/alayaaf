@@ -4,7 +4,8 @@
 // - مجاميع الفاتورة كما يرحّلها قيد الفاتورة: المجموع الفرعي = مجموع مبالغ البنود مقرّبة إلى هللة،
 //   والضريبة مقرّبة من مجموعها، والإجمالي مجموعهما. لا يمس مسار الهيئة ولا دوال القاعدة.
 
-export const PRICE_DECIMALS = 6;
+// سعر الوحدة بعشر خانات بعد الفاصلة (الهللات وكسورها كما يكتبها المستخدم: 63.000008). السعر المحسوب من الإجمالي بست خانات
+export const PRICE_DECIMALS = 10;
 export const QUANTITY_DECIMALS = 6;
 export const MONEY_DECIMALS = 2;
 
@@ -44,11 +45,53 @@ export const roundTo = (value: number, decimals: number) => {
 
 export const roundMoney = (value: number) => roundTo(value, MONEY_DECIMALS);
 
-/** عرض الرقم بلا أصفار زائدة وبلا صيغة أسية (10 و33.333334 و0.5) */
-export const formatDecimal = (value: number, maxDecimals: number) => {
-  if (!Number.isFinite(value)) return "0";
-  const fixed = roundTo(value, maxDecimals).toFixed(maxDecimals);
-  return fixed.includes(".") ? fixed.replace(/\.?0+$/, "") : fixed;
+/**
+ * عرض الرقم بلا أصفار زائدة وبلا صيغة أسية (10 و33.333334 و0.5)، وبخانات لا تقل عن minDecimals (10.00 للسعر).
+ * أكثر من ست خانات: toFixed مباشرة (الضرب في 10^10 يتجاوز دقة أرقام الحاسب)
+ */
+export const formatDecimal = (value: number, maxDecimals: number, minDecimals = 0) => {
+  if (!Number.isFinite(value)) return minDecimals > 0 ? (0).toFixed(minDecimals) : "0";
+  const fixed = maxDecimals > 6 ? value.toFixed(maxDecimals) : roundTo(value, maxDecimals).toFixed(maxDecimals);
+  if (!fixed.includes(".")) return minDecimals > 0 ? `${fixed}.${"0".repeat(minDecimals)}` : fixed;
+  const [whole, fraction] = fixed.split(".");
+  const trimmed = fraction.replace(/0+$/, "");
+  const digits = trimmed.length >= minDecimals ? trimmed : trimmed.padEnd(minDecimals, "0");
+  return digits ? `${whole}.${digits}` : whole;
+};
+
+/** نص رقم كما كتبه المستخدم عند الخروج من الخانة: بلا نقطة معلّقة، ومكمّل إلى minDecimals (63.5 ← 63.50)، ولا تُحذف خاناته */
+export const finishDecimalDraft = (text: string, minDecimals = 0) => {
+  let value = text.endsWith(".") ? text.slice(0, -1) : text;
+  if (!value) return value;
+  if (value.startsWith(".")) value = `0${value}`;
+  const [rawWhole, fraction] = value.split(".");
+  const whole = rawWhole.replace(/^0+(?=\d)/, "");
+  if (minDecimals <= 0) return fraction === undefined ? whole : `${whole}.${fraction}`;
+  return `${whole}.${(fraction ?? "").padEnd(minDecimals, "0")}`;
+};
+
+/** المبلغ شامل الضريبة لمبلغ قبلها (الضريبة مقرّبة إلى هللة) */
+export const inclusiveOf = (net: number, taxPercent: number) => {
+  const cents = Math.round(Number((net * 100).toFixed(6)));
+  return (cents + Math.round((cents * taxPercent) / 100)) / 100;
+};
+
+/**
+ * المبلغ قبل الضريبة (بالهللة) الذي يعطي المبلغ شامل الضريبة المكتوب: 115 ← 100.
+ * إن لم يوجد مبلغ يطابقه تمامًا فالأقرب إليه (exact = false).
+ */
+export const netForInclusive = (inclusive: number, taxPercent: number): { net: number; exact: boolean } => {
+  const target = Math.round(Number((inclusive * 100).toFixed(6)));
+  if (!(target > 0)) return { net: 0, exact: target === 0 };
+  const guess = Math.round(target / (1 + taxPercent / 100));
+  let best = { cents: guess, diff: Number.POSITIVE_INFINITY };
+  for (let delta = -3; delta <= 3; delta += 1) {
+    const cents = guess + delta;
+    if (cents < 0) continue;
+    const diff = Math.abs(cents + Math.round((cents * taxPercent) / 100) - target);
+    if (diff < best.diff || (diff === best.diff && Math.abs(delta) < Math.abs(best.cents - guess))) best = { cents, diff };
+  }
+  return { net: best.cents / 100, exact: best.diff === 0 };
 };
 
 type LineLike = {

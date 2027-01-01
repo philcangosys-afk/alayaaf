@@ -4,7 +4,7 @@ import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import {
   beginRequest, createPosReturn, endRequest, isQuantityText, loadPosReceipt, outcomeUnknown, pendingRequest, posErrorText, serverMessage, sendToZatca, toCents,
-  lineGrossNano, nanoToCents, numberMicros,
+  lineGrossUnits, priceUnitsOf, unitsToCents,
   type PosReceipt, type PosSession, type ReturnResult,
 } from "@/lib/pos";
 import { Code, ErrorNote, PosButton, PosModal, num, posInput, posLabel, useMoney, usePrice } from "@/components/pos/PosUi";
@@ -83,7 +83,7 @@ export default function PosReturnDialog({
       const final = quantity === line.returnable && line.returned_net !== undefined;
       const netCents = final
         ? Math.max(toCents(line.net) - toCents(line.returned_net ?? 0), 0)
-        : nanoToCents(lineGrossNano(input.quantity, numberMicros(line.unit_price)) - BigInt(discountCents) * BigInt(10_000_000));
+        : unitsToCents(lineGrossUnits(input.quantity, priceUnitsOf(line.unit_price)) - BigInt(discountCents) * BigInt(100_000_000_000));
       return { line, input, quantity, invalid: false, netCents };
     })
     .filter(Boolean) as Array<{ line: PosReceipt["lines"][number]; input: LineInput; quantity: number; invalid: boolean; netCents: number }>;

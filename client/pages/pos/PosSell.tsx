@@ -11,7 +11,7 @@ import {
   METHOD_LABELS, beginRequest, clearOrders, computeCart, confirmZatcaForSession, createPosSale, discountToMatch, emptyOrder, endRequest,
   fromCents, lineDiscountLimitCents, loadOrders, percentOfCents, loadPosContext, loadPosProducts, loadPosReceipt, loadSessionReport, outcomeUnknown,
   isoLtr, parseMoney, pendingRequest, posErrorText, serverMessage, saveOrders, sendToZatca, trackMySession, zatcaConfirmedForSession,
-  loadNextInvoiceNumber, numberMicros, parsePriceMicros, POS_PRICE_DECIMALS, POS_QUANTITY_DECIMALS,
+  loadNextInvoiceNumber, parsePriceUnits, priceUnitsOf, POS_PRICE_DECIMALS, POS_QUANTITY_DECIMALS,
   type CartLine, type CartOrder, type PosContext, type PosProduct, type ReturnResult, type SaleResult, type SessionReport,
 } from "@/lib/pos";
 import { printReturnReceipt, printSaleReceipt, printSessionReport, setReceiptPaper } from "@/lib/posPrint";
@@ -22,7 +22,7 @@ import PosReturnDialog from "@/components/pos/PosReturnDialog";
 import PosCashDialog, { type CashKind } from "@/components/pos/PosCashDialog";
 import PosCloseDialog from "@/components/pos/PosCloseDialog";
 import PosLineTotalEditor from "@/components/pos/PosLineTotalEditor";
-import { isDecimalDraft, normalizeDecimalText } from "@/lib/invoiceLineMath";
+import { inclusiveOf, isDecimalDraft, normalizeDecimalText } from "@/lib/invoiceLineMath";
 
 type Dialog =
   | { kind: "none" }
@@ -53,7 +53,7 @@ const readPrefs = (): Prefs => {
 const saleScopeFor = (sessionId: string, order: CartOrder) => `sale-${sessionId}-${order.id}-${order.createdAt}`;
 
 /** POS-02: السعر كما في بطاقة الصنف (لم يُغيَّر يدويًا) */
-const samePrice = (text: string, listPrice: number) => parsePriceMicros(text) === numberMicros(Math.round(listPrice * 100) / 100);
+const samePrice = (text: string, listPrice: number) => parsePriceUnits(text) === priceUnitsOf(Math.round(listPrice * 100) / 100);
 
 /** POS-02: نص الرقم أثناء الكتابة (أرقام إنجليزية، وحتى maxDecimals بعد الفاصلة)، أو null إن لم يكن صالحًا فلا يُقبل الحرف */
 const decimalInput = (value: string, maxDecimals: number) => {
@@ -329,7 +329,8 @@ export default function PosSell() {
       lines: order.lines.map((line, index) => ({
         product_id: line.productId,
         quantity: Number(line.quantity),
-        unit_price: Number(line.unitPrice),
+        // POS-03: السعر نصًا كما كُتب (عشر خانات لا تحملها أرقام الحاسب دائمًا)
+        unit_price: line.unitPrice.trim(),
         discount: fromCents(totals.lines[index]?.lineDiscountCents ?? 0),
       })),
       payments: value.payments,
@@ -706,7 +707,10 @@ export default function PosSell() {
                       <div className="truncate text-sm font-bold">{line.name}</div>
                       <div className="text-[11px] text-slate-500"><Code>{line.sku}</Code>{line.unit ? ` — ${line.unit}` : ""}</div>
                     </div>
-                    <div className={cn("text-end text-sm font-bold", num)} data-testid="pos-line-net">{money(fromCents(result?.netCents ?? 0))}</div>
+                    <div className={cn("text-end text-sm font-bold", num)} data-testid="pos-line-net">
+                      {money(fromCents(result?.netCents ?? 0))}
+                      <span className="block text-[10px] font-normal text-slate-500" data-testid="pos-line-inclusive">{t("شامل الضريبة")} {money(inclusiveOf(fromCents(result?.netCents ?? 0), 15))}</span>
+                    </div>
                     <PosLineTotalEditor line={line} canPrice={perms.price_change} disabled={paying || Boolean(pendingSale)}
                       onOpen={() => setSelectedKey(line.key)} onApply={(changes) => updateLine(line.key, changes)} />
                     <button type="button" onClick={(e) => { e.stopPropagation(); updateOrder((o) => ({ ...o, lines: o.lines.filter((l) => l.key !== line.key) })); }}
@@ -732,7 +736,7 @@ export default function PosSell() {
                     <span className="text-xs text-slate-400">×</span>
                     <input value={line.unitPrice} onChange={(e) => { const text = decimalInput(e.target.value, POS_PRICE_DECIMALS); if (text !== null) updateLine(line.key, { unitPrice: text }); }} readOnly={!perms.price_change}
                       data-pos-field={`price-${line.key}`} onFocus={() => setSelectedKey(line.key)}
-                      inputMode="decimal" className={cn("h-7 w-28 rounded-lg border px-2 text-center text-sm", num, !perms.price_change && "bg-slate-50 text-slate-600")}
+                      inputMode="decimal" className={cn("h-7 w-36 rounded-lg border px-2 text-center text-sm", num, !perms.price_change && "bg-slate-50 text-slate-600")}
                       dir="ltr" aria-label={t("السعر")} title={perms.price_change ? t("السعر قبل الضريبة") : t("لا تملك صلاحية تغيير السعر")} />
                     {perms.discount !== "none" && (
                       <div className="flex items-center rounded-lg border">
