@@ -7904,6 +7904,16 @@ Object.assign(translations, {
   "يُعرض من أرصدة الموردين الافتتاحية، ويُسجَّل منها بقيد محاسبي مع فاتورة المورد وتاريخ الاستحقاق.": "Shown from vendor opening balances, and recorded there with a journal entry together with the vendor invoice and due date.",
 });
 
+// SI-01: كسور الهللات وإجمالي البند في فاتورة المبيعات
+Object.assign(translations, {
+  "تعديل إجمالي البند": "Edit line total",
+  "إجمالي البند قبل الضريبة": "Line total before VAT",
+  "تحديث السعر": "Update price",
+  "تحديث الكمية": "Update quantity",
+  "مجاميع الفاتورة لا تطابق البنود": "Invoice totals do not match the lines",
+  "كسور الكمية أو الخصم في أكثر من بند تجعل الفرق هللة أو أكثر؛ عدّل الكمية أو السعر أو اكتب إجمالي البند": "Fractions in the quantity or discount across several lines make a difference of one halala or more; adjust the quantity or price, or type the line total",
+});
+
 export function useI18n() {
   const value = useContext(I18nContext);
   if (!value) throw new Error("useI18n must be used inside I18nProvider");

@@ -42,6 +42,9 @@ import QRCode from "qrcode";
 import ZatcaQrCode from "@/components/ZatcaQrCode";
 import PartyRegistrationDialog from "@/components/PartyRegistrationDialog";
 import { useI18n } from "@/i18n";
+import DecimalInput from "@/components/sales/DecimalInput";
+import LineTotalEditor from "@/components/sales/LineTotalEditor";
+import { MONEY_DECIMALS, PRICE_DECIMALS, QUANTITY_DECIMALS, invoiceTotals } from "@/lib/invoiceLineMath";
 import { COMPANY_PROFILE } from "@/lib/companyProfile";
 import { checkPerm } from "@/lib/authSession";
 import { useRolePermissions } from "@/hooks/useRolePermissions";
@@ -1883,23 +1886,8 @@ function InvoiceEdit({
     setItems((prev: typeof items) => prev.filter((item) => item.id !== id));
   };
 
-  const totals = items.reduce(
-    (
-      acc: { subtotal: number; discount: number; tax: number; total: number },
-      item: (typeof items)[number],
-    ) => {
-      const lineSubtotal = item.quantity * item.unitPrice - item.discount;
-      const tax = (lineSubtotal * item.taxPercent) / 100;
-      const lineTotal = lineSubtotal + tax;
-      return {
-        subtotal: acc.subtotal + lineSubtotal,
-        discount: acc.discount + item.discount,
-        tax: acc.tax + tax,
-        total: acc.total + lineTotal,
-      };
-    },
-    { subtotal: 0, discount: 0, tax: 0, total: 0 },
-  );
+  // مجاميع كما يرحّلها قيد الفاتورة (مبالغ البنود مقرّبة إلى هللة)
+  const totals = invoiceTotals(items);
 
   const editInFlight = useRef(false);
   const handleSave = async () => {
@@ -1919,6 +1907,16 @@ function InvoiceEdit({
         title: t("بنود الفاتورة غير مكتملة"),
         description: t(
           "كل بند يحتاج وصفًا وكمية وسعرًا أكبر من صفر، والخصم لا يتجاوز قيمة البند",
+        ),
+        variant: "destructive",
+      });
+      return;
+    }
+    if (totals.mismatch) {
+      toast({
+        title: t("مجاميع الفاتورة لا تطابق البنود"),
+        description: t(
+          "كسور الكمية أو الخصم في أكثر من بند تجعل الفرق هللة أو أكثر؛ عدّل الكمية أو السعر أو اكتب إجمالي البند",
         ),
         variant: "destructive",
       });
@@ -2105,7 +2103,7 @@ function InvoiceEdit({
               <thead>
                 <tr className="text-slate-600 border-b border-slate-200">
                   <th className="pb-2 font-medium w-16 text-center"></th>
-                  <th className="pb-2 font-medium w-24">{t("المجموع")}</th>
+                  <th className="pb-2 font-medium w-32">{t("الإجمالي قبل الضريبة")}</th>
                   <th className="pb-2 font-medium w-24">{t("الضريبة")}</th>
                   <th className="pb-2 font-medium w-20">{t("خصم")}</th>
                   <th className="pb-2 font-medium w-24">{t("سعر الوحدة *")}</th>
@@ -2120,11 +2118,6 @@ function InvoiceEdit({
               </thead>
               <tbody>
                 {items.map((item: (typeof items)[number]) => {
-                  const lineSubtotal =
-                    item.quantity * item.unitPrice - item.discount;
-                  const lineTax = (lineSubtotal * item.taxPercent) / 100;
-                  const lineTotal = lineSubtotal + lineTax;
-
                   return (
                     <tr key={item.id}>
                       <td className="pt-4 align-top">
@@ -2141,11 +2134,9 @@ function InvoiceEdit({
                         </div>
                       </td>
                       <td className="pt-4 px-1 align-top">
-                        <input
-                          type="text"
-                          value={lineTotal.toFixed(2)}
-                          disabled
-                          className="w-full px-2 py-2 border border-border/40 bg-muted/30 rounded-xl text-sm text-start outline-none h-10"
+                        <LineTotalEditor
+                          line={item}
+                          onApply={(changes) => updateItem(item.id, changes)}
                         />
                       </td>
                       <td className="pt-4 px-1 align-top">
@@ -2160,38 +2151,39 @@ function InvoiceEdit({
                         />
                       </td>
                       <td className="pt-4 px-1 align-top">
-                        <input
-                          type="number"
+                        <DecimalInput
                           value={item.discount}
-                          onChange={(event) =>
-                            updateItem(item.id, {
-                              discount: Number(event.target.value) || 0,
-                            })
+                          onValueChange={(value) =>
+                            updateItem(item.id, { discount: value })
                           }
+                          maxDecimals={MONEY_DECIMALS}
+                          emptyWhenZero
+                          placeholder="0"
+                          data-testid="line-discount"
                           className="w-full px-2 py-2 border border-border/60 rounded-xl text-sm text-start focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all h-10"
                         />
                       </td>
                       <td className="pt-4 px-1 align-top">
-                        <input
-                          type="number"
+                        <DecimalInput
                           value={item.unitPrice}
-                          onChange={(event) =>
-                            updateItem(item.id, {
-                              unitPrice: Number(event.target.value) || 0,
-                            })
+                          onValueChange={(value) =>
+                            updateItem(item.id, { unitPrice: value })
                           }
+                          maxDecimals={PRICE_DECIMALS}
+                          emptyWhenZero
+                          placeholder="0.00"
+                          data-testid="line-unitPrice"
                           className="w-full px-2 py-2 border border-border/60 rounded-xl text-sm text-start focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all h-10"
                         />
                       </td>
                       <td className="pt-4 px-1 align-top">
-                        <input
-                          type="number"
+                        <DecimalInput
                           value={item.quantity}
-                          onChange={(event) =>
-                            updateItem(item.id, {
-                              quantity: Number(event.target.value) || 0,
-                            })
+                          onValueChange={(value) =>
+                            updateItem(item.id, { quantity: value })
                           }
+                          maxDecimals={QUANTITY_DECIMALS}
+                          data-testid="line-quantity"
                           className="w-full px-2 py-2 border border-border/60 rounded-xl text-sm text-start focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all h-10"
                         />
                       </td>
@@ -2238,6 +2230,11 @@ function InvoiceEdit({
                 })}
               </tbody>
             </table>
+            {totals.mismatch && (
+              <div role="alert" data-testid="invoice-totals-mismatch" className="mb-3 rounded-lg border border-red-300 bg-red-50 p-2 text-xs text-red-700">
+                {t("كسور الكمية أو الخصم في أكثر من بند تجعل الفرق هللة أو أكثر؛ عدّل الكمية أو السعر أو اكتب إجمالي البند")}
+              </div>
+            )}
 
             <div className="border-t border-slate-200 pt-4 flex justify-center mt-8">
               <div className="w-96 flex justify-between">
@@ -2788,20 +2785,8 @@ function InvoiceForm({
     );
   };
 
-  const totals = items.reduce(
-    (acc, item) => {
-      const lineSubtotal = item.quantity * item.unitPrice - item.discount;
-      const tax = (lineSubtotal * item.taxPercent) / 100;
-      const lineTotal = lineSubtotal + tax;
-      return {
-        subtotal: acc.subtotal + lineSubtotal,
-        discount: acc.discount + item.discount,
-        tax: acc.tax + tax,
-        total: acc.total + lineTotal,
-      };
-    },
-    { subtotal: 0, discount: 0, tax: 0, total: 0 },
-  );
+  // مجاميع كما يرحّلها قيد الفاتورة (مبالغ البنود مقرّبة إلى هللة)
+  const totals = invoiceTotals(items);
 
   const handleSave = async (intent: "save" | "print") => {
     if (saveInFlight.current) return;
@@ -2838,6 +2823,16 @@ function InvoiceForm({
         title: t("بنود الفاتورة غير مكتملة"),
         description: t(
           "كل بند يحتاج وصفًا وكمية وسعرًا أكبر من صفر، والخصم لا يتجاوز قيمة البند",
+        ),
+        variant: "destructive",
+      });
+      return;
+    }
+    if (totals.mismatch) {
+      toast({
+        title: t("مجاميع الفاتورة لا تطابق البنود"),
+        description: t(
+          "كسور الكمية أو الخصم في أكثر من بند تجعل الفرق هللة أو أكثر؛ عدّل الكمية أو السعر أو اكتب إجمالي البند",
         ),
         variant: "destructive",
       });
@@ -3336,7 +3331,7 @@ function InvoiceForm({
               <thead>
                 <tr className="text-slate-600 border-b border-slate-200">
                   <th className="pb-2 font-medium w-16 text-center"></th>
-                  <th className="pb-2 font-medium w-24">{t("المجموع")}</th>
+                  <th className="pb-2 font-medium w-32">{t("الإجمالي قبل الضريبة")}</th>
                   <th className="pb-2 font-medium w-24">{t("الضريبة")}</th>
                   <th className="pb-2 font-medium w-20">{t("خصم")}</th>
                   <th className="pb-2 font-medium w-24">{t("سعر الوحدة *")}</th>
@@ -3351,11 +3346,6 @@ function InvoiceForm({
               </thead>
               <tbody>
                 {items.map((item) => {
-                  const lineSubtotal =
-                    item.quantity * item.unitPrice - item.discount;
-                  const lineTax = (lineSubtotal * item.taxPercent) / 100;
-                  const lineTotal = lineSubtotal + lineTax;
-
                   return (
                     <tr key={item.id}>
                       <td className="pt-4 align-top">
@@ -3380,11 +3370,9 @@ function InvoiceForm({
                         </div>
                       </td>
                       <td className="pt-4 px-1 align-top">
-                        <input
-                          type="text"
-                          value={lineTotal.toFixed(2)}
-                          disabled
-                          className="w-full px-2 py-2 border border-border/40 bg-muted/30 rounded-xl text-sm text-start outline-none h-10"
+                        <LineTotalEditor
+                          line={item}
+                          onApply={(changes) => updateItem(item.id, changes)}
                         />
                       </td>
                       <td className="pt-4 px-1 align-top">
@@ -3399,38 +3387,39 @@ function InvoiceForm({
                         />
                       </td>
                       <td className="pt-4 px-1 align-top">
-                        <input
-                          type="number"
+                        <DecimalInput
                           value={item.discount}
-                          onChange={(event) =>
-                            updateItem(item.id, {
-                              discount: Number(event.target.value) || 0,
-                            })
+                          onValueChange={(value) =>
+                            updateItem(item.id, { discount: value })
                           }
+                          maxDecimals={MONEY_DECIMALS}
+                          emptyWhenZero
+                          placeholder="0"
+                          data-testid="line-discount"
                           className="w-full px-2 py-2 border border-border/60 rounded-xl text-sm text-start focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all h-10"
                         />
                       </td>
                       <td className="pt-4 px-1 align-top">
-                        <input
-                          type="number"
+                        <DecimalInput
                           value={item.unitPrice}
-                          onChange={(event) =>
-                            updateItem(item.id, {
-                              unitPrice: Number(event.target.value) || 0,
-                            })
+                          onValueChange={(value) =>
+                            updateItem(item.id, { unitPrice: value })
                           }
+                          maxDecimals={PRICE_DECIMALS}
+                          emptyWhenZero
+                          placeholder="0.00"
+                          data-testid="line-unitPrice"
                           className="w-full px-2 py-2 border border-border/60 rounded-xl text-sm text-start focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all h-10"
                         />
                       </td>
                       <td className="pt-4 px-1 align-top">
-                        <input
-                          type="number"
+                        <DecimalInput
                           value={item.quantity}
-                          onChange={(event) =>
-                            updateItem(item.id, {
-                              quantity: Number(event.target.value) || 0,
-                            })
+                          onValueChange={(value) =>
+                            updateItem(item.id, { quantity: value })
                           }
+                          maxDecimals={QUANTITY_DECIMALS}
+                          data-testid="line-quantity"
                           className="w-full px-2 py-2 border border-border/60 rounded-xl text-sm text-start focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all h-10"
                         />
                       </td>
@@ -3477,6 +3466,11 @@ function InvoiceForm({
                 })}
               </tbody>
             </table>
+            {totals.mismatch && (
+              <div role="alert" data-testid="invoice-totals-mismatch" className="mb-3 rounded-lg border border-red-300 bg-red-50 p-2 text-xs text-red-700">
+                {t("كسور الكمية أو الخصم في أكثر من بند تجعل الفرق هللة أو أكثر؛ عدّل الكمية أو السعر أو اكتب إجمالي البند")}
+              </div>
+            )}
             {creatingCustomer && <PartyRegistrationDialog kind="customer" b2c={invoiceType === "simplified"} onClose={() => setCreatingCustomer(false)} onCreated={(party) => { const option = { id: party.id, name: party.name, vatNumber: party.vatNumber, commercialRegistration: party.commercialRegistration, address: party.address }; setCustomerOptions((current) => [...current, option]); selectCustomerOption(option); setCreatingCustomer(false); }} />}
 
             {/* Totals */}

@@ -327,6 +327,28 @@ function removeEmptyPartyIdentification(xml: string) {
   );
 }
 
+// ZX-01: مبالغ XML بالهللات الصحيحة. المكتبة تطرح خصم البند مرتين من الإجمالي شامل الضريبة، وتقرّب
+// كسور الحاسب بـ toFixed فيخرج نصف الهللة أحيانًا لأسفل، فيخالف TaxInclusiveAmount مجموع ما قبل الضريبة
+// والضريبة (BR-CO-15: رفض). هنا: الخصم داخل السعر الصافي، ومبلغ كل بند مقرّب إلى هللة، والضريبة بقيمتها
+// الدقيقة مع زيادة 0.0000001 حتى يُقرَّب نصف الهللة لأعلى كما تحفظه الفاتورة ونقاط البيع. المكتبة تجمع
+// المستند من البنود، فتُقرَّب ضريبة المستند على مستوى المستند (قاعدة الهيئة) ويطابق الإجمالي المحفوظ.
+function zatcaLineAmounts(
+  lines: Array<{ quantity: number; unitPrice: number; discount: number; taxPercent: number }>,
+) {
+  const toHalala = (value: number) => Math.round(Number((value * 100).toFixed(6)));
+  return lines.map((line) => {
+    const net = line.quantity * line.unitPrice - line.discount;
+    const netHalala = toHalala(net);
+    const tax = (netHalala * line.taxPercent) / 10000 + 1e-7;
+    return {
+      netUnitPrice: line.discount > 0 ? net / line.quantity : line.unitPrice,
+      lineNet: netHalala / 100,
+      lineTax: tax,
+      lineTotal: netHalala / 100 + tax,
+    };
+  });
+}
+
 function buildSignedInvoice(input: {
   setup: any;
   invoice: any;
@@ -413,18 +435,24 @@ function buildSignedInvoice(input: {
   }
 
   document.setSeller(seller).setBuyer(buyer);
+  const xmlAmounts = zatcaLineAmounts(lines);
   lines.forEach((line, index) => {
+    const amount = xmlAmounts[index];
     document.addLine(
       new InvoiceLineData()
         .setId(index + 1)
         .setItemName(escapeXmlText(line.description) || "بند")
         .setDescription(escapeXmlText(line.description) || "بند")
         .setQuantity(line.quantity)
-        .setUnitPrice(line.unitPrice)
-        .setAllowanceAmount(line.discount)
+        .setUnitPrice(amount.netUnitPrice)
+        .setAllowanceAmount(0)
         .setTaxPercent(line.taxPercent)
         .setUnitCode("EA")
-        .calculateTotals(),
+        .calculateTotals()
+        .setLineExtensionAmount(amount.lineNet)
+        .setTaxExclusiveAmount(amount.lineNet)
+        .setTaxAmount(amount.lineTax)
+        .setTaxInclusiveAmount(amount.lineTotal),
     );
   });
   if (documentType !== "invoice") {
