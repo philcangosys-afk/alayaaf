@@ -202,6 +202,12 @@ export function useMoney() {
     formatNumber(Math.abs(Number(value ?? 0)) < 0.005 ? 0 : Number(value ?? 0), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+/** POS-02: سعر الوحدة بخانتين على الأقل وحتى ست (الهللات وكسورها: 33.333334) */
+export function usePrice() {
+  const { formatNumber } = useI18n();
+  return (value: number | null | undefined) => formatNumber(Number(value ?? 0), { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+}
+
 /** تاريخ ووقت بالتقويم الميلادي وتوقيت الرياض */
 export function usePosDate() {
   const { formatDate } = useI18n();

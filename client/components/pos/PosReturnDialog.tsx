@@ -4,9 +4,10 @@ import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import {
   beginRequest, createPosReturn, endRequest, isQuantityText, loadPosReceipt, outcomeUnknown, pendingRequest, posErrorText, serverMessage, sendToZatca, toCents,
+  lineGrossNano, nanoToCents, numberMicros,
   type PosReceipt, type PosSession, type ReturnResult,
 } from "@/lib/pos";
-import { Code, ErrorNote, PosButton, PosModal, num, posInput, posLabel, useMoney } from "@/components/pos/PosUi";
+import { Code, ErrorNote, PosButton, PosModal, num, posInput, posLabel, useMoney, usePrice } from "@/components/pos/PosUi";
 
 type LineInput = { quantity: string; restock: boolean };
 
@@ -30,6 +31,7 @@ export default function PosReturnDialog({
 }) {
   const { t } = useI18n();
   const money = useMoney();
+  const price = usePrice();
   const [invoiceId, setInvoiceId] = useState(initialInvoice ?? "");
   const [receipt, setReceipt] = useState<PosReceipt | null>(null);
   const [inputs, setInputs] = useState<Record<number, LineInput>>({});
@@ -76,11 +78,17 @@ export default function PosReturnDialog({
       const discountCents = line.discount > 0
         ? Math.round((toCents(line.discount) * (line.returned + quantity)) / line.quantity) - Math.round((toCents(line.discount) * line.returned) / line.quantity)
         : 0;
-      const netCents = Math.round(quantity * toCents(line.unit_price)) - discountCents;
+      // POS-02: مبلغ بند الإشعار بالهللة كما في الخادم: آخر ما يبقى من البند يأخذ باقي مبلغه في الفاتورة،
+      // وما قبله مبلغ كميته (الكمية × السعر − الخصم، والسعر قد يكون بكسور الهللة) مقرّبًا
+      const final = quantity === line.returnable && line.returned_net !== undefined;
+      const netCents = final
+        ? Math.max(toCents(line.net) - toCents(line.returned_net ?? 0), 0)
+        : nanoToCents(lineGrossNano(input.quantity, numberMicros(line.unit_price)) - BigInt(discountCents) * BigInt(10_000_000));
       return { line, input, quantity, invalid: false, netCents };
     })
     .filter(Boolean) as Array<{ line: PosReceipt["lines"][number]; input: LineInput; quantity: number; invalid: boolean; netCents: number }>;
   const invalid = picked.some((p) => p.invalid);
+  // الإشعار: مجموع مبالغ البنود (بالهللة الصحيحة)، وضريبته من المجموع مقرّبة (دالة الإشعارات نفسها)
   const subtotalCents = picked.reduce((sum, p) => sum + p.netCents, 0);
   const totalCents = subtotalCents + Math.round((subtotalCents * 15) / 100);
   const paidCents = toCents(receipt?.invoice.paid ?? 0);
@@ -227,7 +235,7 @@ export default function PosReturnDialog({
                         <td className="px-3 py-2"><b>{line.description}</b>{line.discount > 0 && <span className="block text-xs text-slate-500">{t("خصم")} {money(line.discount)}</span>}</td>
                         <td className={cn("px-3 py-2 text-center", num)}>{line.quantity}</td>
                         <td className={cn("px-3 py-2 text-center", num)}>{line.returned}</td>
-                        <td className={cn("px-3 py-2 text-center", num)}>{money(line.unit_price)}</td>
+                        <td className={cn("px-3 py-2 text-center", num)}>{price(line.unit_price)}</td>
                         <td className="px-3 py-2">
                           <div className="flex items-center gap-1">
                             <input value={input.quantity} disabled={line.returnable <= 0} inputMode="decimal"

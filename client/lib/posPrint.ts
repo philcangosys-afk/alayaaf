@@ -7,6 +7,7 @@ import QRCode from "qrcode";
 import { COMPANY_PROFILE } from "@/lib/companyProfile";
 import { COMPANY_PRINT_LOGO } from "@/lib/printBranding";
 import { escapeHtml } from "@/lib/utils";
+import { roundMoney } from "@/lib/invoiceLineMath";
 import { METHOD_LABELS, type PosReceipt, type ReceiptPaper, type ReturnResult, type SessionReport } from "@/lib/pos";
 
 type Format = {
@@ -137,10 +138,12 @@ const row = (label: string, value: string, bold = false) =>
 export async function printSaleReceipt(receipt: PosReceipt, format: Format, options: { copy?: boolean } = {}) {
   const { t, direction, formatNumber } = format;
   const money = (value: number) => formatNumber(Math.abs(value) < 0.005 ? 0 : value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // POS-02: سعر الوحدة حتى ست خانات (الهللات وكسورها)
+  const price = (value: number) => formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 6 });
   const inv = receipt.invoice;
   const lines = receipt.lines.map((line) => `
     <tr><td colspan="2" class="line-name">${escapeHtml(line.description)}</td></tr>
-    <tr><td class="line-meta">${formatNumber(line.quantity)} × ${money(line.unit_price)}${line.discount > 0 ? ` — ${escapeHtml(t("خصم"))} ${money(line.discount)}` : ""}${line.returned > 0 ? ` — ${escapeHtml(t("مرتجع"))} ${formatNumber(line.returned)}` : ""}</td><td class="n">${money(line.net)}</td></tr>`).join("");
+    <tr><td class="line-meta">${formatNumber(line.quantity)} × ${price(line.unit_price)}${line.discount > 0 ? ` — ${escapeHtml(t("خصم"))} ${money(line.discount)}` : ""}${line.returned > 0 ? ` — ${escapeHtml(t("مرتجع"))} ${formatNumber(line.returned)}` : ""}</td><td class="n">${money(line.net)}</td></tr>`).join("");
   const sale = receipt.sale;
   const payments = [
     sale.paid_cash > 0 || sale.cash_tendered > 0 ? row(t("نقد مستلم"), money(sale.cash_tendered)) : "",
@@ -195,10 +198,11 @@ export async function printReturnReceipt(
   const money = (value: number) => formatNumber(Math.abs(value) < 0.005 ? 0 : value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const { result, receipt } = input;
   // بنود الإشعار كما صدر من الخادم (الخصم والضريبة كما في المستند نفسه)
+  const price = (value: number) => formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 6 });
   const rows = result.lines.map((line) => {
-    const net = Math.round(line.quantity * line.unit_price * 100 - line.discount * 100) / 100;
+    const net = roundMoney(line.quantity * line.unit_price - line.discount);
     return `<tr><td colspan="2" class="line-name">${escapeHtml(line.description)}</td></tr>
-      <tr><td class="line-meta">${formatNumber(line.quantity)} × ${money(line.unit_price)}${line.discount > 0 ? ` — ${escapeHtml(t("خصم"))} ${money(line.discount)}` : ""}</td><td class="n">${money(net)}</td></tr>`;
+      <tr><td class="line-meta">${formatNumber(line.quantity)} × ${price(line.unit_price)}${line.discount > 0 ? ` — ${escapeHtml(t("خصم"))} ${money(line.discount)}` : ""}</td><td class="n">${money(net)}</td></tr>`;
   }).join("");
   const subtotal = result.note_subtotal;
   const qr = await qrSvg(result.note_qr_code_data);

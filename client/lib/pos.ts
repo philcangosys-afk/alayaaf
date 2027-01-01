@@ -142,6 +142,8 @@ export type ReturnResult = {
 export type ReceiptLine = {
   index: number; description: string; sku: string | null; unit: string | null; product_id: string | null;
   quantity: number; unit_price: number; discount: number; net: number; stock: boolean; returned: number; returnable: number;
+  /** POS-02: مبلغ ما أُرجع من البند قبل الضريبة (غائب قبل تحديث القاعدة) */
+  returned_net?: number;
 };
 export type PosReceipt = {
   invoice: {
@@ -244,6 +246,31 @@ export const isMoneyText = (value: string) => /^\d{1,9}(\.\d{1,2})?$/.test(value
 export const isQuantityText = (value: string) => /^\d{1,7}(\.\d{1,3})?$/.test(value.trim()) && Number(value) > 0;
 export const parseMoney = (value: string) => (isMoneyText(value) ? toCents(Number(value)) : null);
 
+/* POS-02: السعر بست خانات عشرية (الهللات وكسورها كما في فاتورة المبيعات)، والكمية بثلاث، والحساب بأعداد صحيحة دقيقة كالخادم */
+export const POS_PRICE_DECIMALS = 6;
+export const POS_QUANTITY_DECIMALS = 3;
+/** سعر موجب بست خانات عشرية على الأكثر */
+export const isPriceText = (value: string) => /^\d{1,9}(\.\d{1,6})?$/.test(value.trim());
+/** رقم نصي صحيح الصيغة إلى عدد صحيح بوحدات 10^-decimals (بلا كسور عائمة) */
+const scaledInt = (value: string, decimals: number): bigint => {
+  const [whole, fraction = ""] = value.trim().split(".");
+  return BigInt(`${whole || "0"}${fraction.padEnd(decimals, "0").slice(0, decimals)}`);
+};
+/** السعر بأجزاء المليون، أو null إن لم يكن سعرًا صحيح الصيغة */
+export const parsePriceMicros = (value: string): bigint | null => (isPriceText(value) ? scaledInt(value, POS_PRICE_DECIMALS) : null);
+/** رقم (سعر بطاقة الصنف أو سعر بند محفوظ) بأجزاء المليون */
+export const numberMicros = (value: number): bigint => BigInt(Math.round(Number(value) * 1e6));
+const NANO_PER_CENT = BigInt(10_000_000);
+const NANO_PER_RIYAL = BigInt(1_000_000_000);
+/** مبلغ بأجزاء المليار (موجب) إلى هللات مقرّبة (نصف للأعلى كـ round في الخادم) */
+export const nanoToCents = (nano: bigint): number =>
+  Number(nano >= BigInt(0) ? (nano + NANO_PER_CENT / BigInt(2)) / NANO_PER_CENT : -((-nano + NANO_PER_CENT / BigInt(2)) / NANO_PER_CENT));
+/** مبلغ البند الدقيق (الكمية × السعر) بأجزاء المليار */
+export const lineGrossNano = (quantityText: string, priceMicros: bigint): bigint => scaledInt(quantityText, POS_QUANTITY_DECIMALS) * priceMicros;
+const absBig = (value: bigint) => (value < BigInt(0) ? -value : value);
+/** رسالة البيع الذي تبتعد مجاميعه المقرّبة هللة عن بنوده الدقيقة (تحقق الفاتورة ودالة الهيئة يرفضانه) */
+export const CART_ROUNDING_ERROR = "مجاميع الفاتورة تبتعد هللة عن بنودها بسبب كسور الأسعار؛ عدّل سعر بند أو كميته";
+
 /* ═══════════ السلة ═══════════ */
 export type CartLine = {
   key: string;
@@ -288,15 +315,17 @@ export const percentOfCents = (cents: number, percent: number) =>
 
 /** صافي البند وخصمه وخصم الفاتورة موزعًا بالهللة (كما يحسبه الخادم تمامًا) */
 export function computeCart(lines: CartLine[], invoiceDiscountCents: number): CartTotals {
+  // مجموع الكمية × السعر الدقيق بأجزاء المليار (لفحص تقريب المجاميع كما في الخادم)
+  let exactNano = BigInt(0);
   const results: CartLineResult[] = lines.map((line) => {
     let error: string | null = null;
     if (!isQuantityText(line.quantity)) error = "الكمية رقم موجب بثلاث خانات عشرية على الأكثر";
-    const priceCents = parseMoney(line.unitPrice);
-    if (priceCents === null || priceCents <= 0) error = error ?? "سعر البند مطلوب (أكبر من صفر)";
-    const qtyMilli = Math.round(Number(line.quantity) * 1000);
-    const grossMilli = qtyMilli * (priceCents ?? 0);
-    if (!error && grossMilli % 1000 !== 0) error = "الكمية × السعر يجب أن يكون بالهللة؛ عدّل الكمية أو السعر";
-    const grossCents = error ? 0 : grossMilli / 1000;
+    const priceMicros = parsePriceMicros(line.unitPrice);
+    if (priceMicros === null || priceMicros <= BigInt(0)) error = error ?? "سعر البند مطلوب (أكبر من صفر)";
+    // POS-02: مبلغ البند (الكمية × السعر) مقرّبًا إلى هللة كما يرحّله الخادم
+    const grossNano = error || priceMicros === null ? BigInt(0) : lineGrossNano(line.quantity, priceMicros);
+    exactNano += grossNano;
+    const grossCents = error ? 0 : nanoToCents(grossNano);
     let lineDiscountCents = 0;
     if (!error && line.discountValue.trim()) {
       if (line.discountMode === "percent") {
@@ -350,6 +379,12 @@ export function computeCart(lines: CartLine[], invoiceDiscountCents: number): Ca
   const grossCents = results.reduce((sum, line) => sum + line.grossCents, 0);
   const subtotalCents = results.reduce((sum, line) => sum + line.netCents, 0);
   const taxCents = Math.round((subtotalCents * 15) / 100);
+  // POS-02: المجاميع المقرّبة لا تبتعد هللة أو أكثر عن مجموع البنود الدقيق (الشرط نفسه في الخادم)
+  const netNano = exactNano - BigInt(grossCents - subtotalCents) * NANO_PER_CENT;
+  const rounding = !error && lines.length > 0 && (
+    absBig(BigInt(subtotalCents) * NANO_PER_CENT - netNano) > BigInt(9_000_000)
+    || absBig(BigInt(taxCents) * NANO_PER_RIYAL - netNano * BigInt(15)) > BigInt(900_000_000)
+    || absBig(BigInt(subtotalCents + taxCents) * NANO_PER_RIYAL - netNano * BigInt(115)) > BigInt(900_000_000));
   return {
     lines: results,
     grossCents,
@@ -358,8 +393,88 @@ export function computeCart(lines: CartLine[], invoiceDiscountCents: number): Ca
     taxCents,
     totalCents: subtotalCents + taxCents,
     invoiceDiscountCents: invoiceDiscount,
-    error: lines.length === 0 ? "أضف صنفًا واحدًا على الأقل" : error,
+    error: lines.length === 0 ? "أضف صنفًا واحدًا على الأقل" : error ?? (rounding ? CART_ROUNDING_ERROR : null),
   };
+}
+
+/** مبلغ البند بعد خصمه وقبل الضريبة وخصم الفاتورة، بالهللات (null إن كان البند غير صحيح) */
+function lineNetCents(line: CartLine, quantityText: string, priceMicros: bigint): number | null {
+  if (!isQuantityText(quantityText) || priceMicros <= BigInt(0)) return null;
+  const grossCents = nanoToCents(lineGrossNano(quantityText, priceMicros));
+  if (!line.discountValue.trim()) return grossCents;
+  if (line.discountMode === "percent") {
+    const pct = Number(line.discountValue);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100 || !/^\d{1,3}(\.\d{1,2})?$/.test(line.discountValue.trim())) return null;
+    return grossCents - percentOfCents(grossCents, pct);
+  }
+  const cents = parseMoney(line.discountValue);
+  return cents === null || cents > grossCents ? null : grossCents - cents;
+}
+
+/** عرض رقم بلا أصفار زائدة (10 و33.333334) */
+const plainDecimal = (value: number, decimals: number) => {
+  const fixed = value.toFixed(decimals);
+  return fixed.includes(".") ? fixed.replace(/\.?0+$/, "") : fixed;
+};
+
+/** إجمالي البند المطلوب قبل الخصم (بالهللات) الذي يعطي بعد خصم البند الإجمالي المكتوب */
+function grossForNet(line: CartLine, targetCents: number): number | null {
+  if (!line.discountValue.trim()) return targetCents;
+  if (line.discountMode === "percent") {
+    const pct = Number(line.discountValue);
+    if (!Number.isFinite(pct) || pct < 0 || pct >= 100) return null;
+    const guess = Math.round(targetCents / (1 - pct / 100));
+    for (let delta = -3; delta <= 3; delta += 1) {
+      const gross = guess + delta;
+      if (gross > 0 && gross - percentOfCents(gross, pct) === targetCents) return gross;
+    }
+    return guess > 0 ? guess : null;
+  }
+  const cents = parseMoney(line.discountValue);
+  return cents === null ? null : targetCents + cents;
+}
+
+export type LineTotalOption = { value: string; resultCents: number } | null;
+
+/**
+ * POS-02: كتابة إجمالي البند (مثل الأستاذ): الإجمالي بعد خصم البند وقبل الضريبة يُوزَّع على الكمية (سعر بست خانات،
+ * مقرّب لأعلى حتى لا ينقص: 100 ÷ 3 = 33.333334)، أو تُحسب منه الكمية بالسعر الحالي (بثلاث خانات). resultCents: الإجمالي الناتج فعلًا.
+ */
+export function lineTotalOptions(line: CartLine, targetCents: number): { price: LineTotalOption; quantity: LineTotalOption } {
+  const none = { price: null, quantity: null };
+  if (!(targetCents > 0)) return none;
+  const gross = grossForNet(line, targetCents);
+  if (gross === null || gross <= 0) return none;
+  let price: LineTotalOption = null;
+  if (isQuantityText(line.quantity)) {
+    const qtyMilli = Number(scaledInt(line.quantity, POS_QUANTITY_DECIMALS));
+    // أصغر سعر بست خانات يبلغ به البند الإجمالي المطلوب (بالهللات الصحيحة إن كانت القسمة تامة)
+    const grossMicro = BigInt(gross) * BigInt(10_000) * BigInt(1000);
+    const exact = grossMicro % BigInt(qtyMilli) === BigInt(0);
+    const micros = exact ? grossMicro / BigInt(qtyMilli) : grossMicro / BigInt(qtyMilli) + BigInt(1);
+    if (micros > BigInt(0) && micros < BigInt(1e15)) {
+      const text = plainDecimal(Number(micros) / 1e6, POS_PRICE_DECIMALS);
+      const result = lineNetCents(line, line.quantity, micros);
+      if (result !== null) price = { value: text, resultCents: result };
+    }
+  }
+  let quantity: LineTotalOption = null;
+  const priceMicros = parsePriceMicros(line.unitPrice);
+  if (priceMicros !== null && priceMicros > BigInt(0)) {
+    // الكمية بثلاث خانات: الأقرب إلى الإجمالي المطلوب، ويُفضَّل ما يطابقه تمامًا
+    const base = Number((BigInt(gross) * BigInt(10_000) * BigInt(1000)) / priceMicros);
+    let best: { text: string; result: number } | null = null;
+    for (let delta = -2; delta <= 2; delta += 1) {
+      const milli = base + delta;
+      if (milli <= 0 || milli > 1_000_000_000) continue;
+      const text = plainDecimal(milli / 1000, POS_QUANTITY_DECIMALS);
+      const result = lineNetCents(line, text, priceMicros);
+      if (result === null) continue;
+      if (!best || Math.abs(result - targetCents) < Math.abs(best.result - targetCents)) best = { text, result };
+    }
+    if (best) quantity = { value: best.text, resultCents: best.result };
+  }
+  return { price, quantity };
 }
 
 /** الإجمالي بعد خصم فاتورة (قبل الضريبة) */
@@ -461,6 +576,8 @@ export const loadSessionReport = (sessionId: string) => rpc<SessionReport>("pos_
 export const closePosSession = (sessionId: string, payload: Record<string, unknown>) => rpc<SessionReport>("pos_close_session", { p_session: sessionId, p: payload });
 export const listPosSessions = (filters: Record<string, unknown>) => rpc<PosSession[]>("pos_list_sessions", { p: filters });
 export const loadPosReceipt = (invoiceId: string) => rpc<PosReceipt>("pos_receipt", { p_invoice: invoiceId });
+/** POS-02: رقم الفاتورة التالي (معاينة؛ الرقم النهائي عند البيع، والتسلسل مشترك مع فواتير المبيعات) */
+export const loadNextInvoiceNumber = () => rpc<string>("pos_next_invoice_number");
 /** بطاقة الصنف: سعر البيع والباركود والتصنيف والظهور في نقاط البيع */
 export const savePosProductFields = (productId: string, payload: { sale_price: number; barcode: string; pos_category: string; pos_visible: boolean }) =>
   rpc<{ id: string }>("pos_save_product_pos", { p_id: productId, p: payload });
@@ -664,6 +781,7 @@ const MESSAGES: Record<string, string> = {
   POS_LINE_PRICE_REQUIRED: "الصنف بلا سعر بيع؛ أدخل السعر (يتطلب صلاحية تغيير السعر) أو حدّده في بطاقة الصنف",
   POS_PRICE_CHANGE_FORBIDDEN: "لا تملك صلاحية تغيير سعر الصنف",
   POS_LINE_AMOUNT_FRACTION: "الكمية × السعر يجب أن يكون بالهللة؛ عدّل الكمية أو السعر",
+  POS_LINES_ROUNDING: CART_ROUNDING_ERROR,
   POS_LINE_DISCOUNT_INVALID: "خصم البند غير صحيح",
   POS_DISCOUNT_INVALID: "خصم الفاتورة غير صحيح أو أكبر من قيمتها",
   POS_DISCOUNT_FORBIDDEN: "لا تملك صلاحية الخصم",

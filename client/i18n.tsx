@@ -7914,6 +7914,13 @@ Object.assign(translations, {
   "كسور الكمية أو الخصم في أكثر من بند تجعل الفرق هللة أو أكثر؛ عدّل الكمية أو السعر أو اكتب إجمالي البند": "Fractions in the quantity or discount across several lines make a difference of one halala or more; adjust the quantity or price, or type the line total",
 });
 
+// POS-02: الهللات وكسورها وإجمالي البند ورقم الفاتورة في نقاط البيع
+Object.assign(translations, {
+  "مجاميع الفاتورة تبتعد هللة عن بنودها بسبب كسور الأسعار؛ عدّل سعر بند أو كميته": "The invoice totals are one halala or more away from its lines because of price fractions; adjust a line's price or quantity",
+  "الفاتورة التالية": "Next invoice",
+  "الرقم النهائي يصدر عند إتمام البيع، والتسلسل مشترك مع فواتير المبيعات": "The final number is issued when the sale is completed; the sequence is shared with sales invoices",
+});
+
 export function useI18n() {
   const value = useContext(I18nContext);
   if (!value) throw new Error("useI18n must be used inside I18nProvider");
