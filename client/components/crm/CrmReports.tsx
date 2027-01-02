@@ -95,7 +95,8 @@ export default function CrmReports() {
       selectAllRows((from, to) => supabase.from("vendors").select("id, vendor_number, name").order("vendor_number").order("id").range(from, to)),
       selectAllRows((from, to) => supabase.from("sales_invoices").select("id, date, due_date, customer, customer_id, total, remaining, adjusted_remaining").eq("accounting_status", "posted").order("date").order("id").range(from, to)),
       selectAllRows((from, to) => supabase.from("invoice_adjustment_notes").select("id, note_number, note_type, issue_date, total, original_invoice_id").in("note_type", ["sales_credit", "sales_debit"]).eq("status", "posted").eq("accounting_status", "posted").order("issue_date").order("id").range(from, to)),
-      selectAllRows((from, to) => supabase.from("customer_payments").select("id, payment_number, payment_date, amount, invoice_id, customer_id").order("payment_date").order("id").range(from, to)),
+      // SL-01: * بدل أعمدة محددة: حالة الدفعة وتاريخ إلغائها بعد ملف تحديث المبيعات، ويعمل التقرير قبله كما كان
+      selectAllRows((from, to) => supabase.from("customer_payments").select("*").order("payment_date").order("id").range(from, to)),
       selectAllRows((from, to) => supabase.from("purchase_invoices").select("id, date, due_date, vendor, vendor_id, total, remaining, adjusted_remaining").eq("accounting_status", "posted").order("date").order("id").range(from, to)),
       selectAllRows((from, to) => supabase.from("invoice_adjustment_notes").select("id, note_number, note_type, issue_date, total, original_invoice_id").in("note_type", ["purchase_debit", "purchase_credit"]).eq("status", "posted").eq("accounting_status", "posted").order("issue_date").order("id").range(from, to)),
       selectAllRows((from, to) => supabase.from("purchase_payments").select("id, payment_number, payment_date, amount, invoice_id, vendor_id, status, reversed_on").order("payment_date").order("id").range(from, to)),
@@ -122,7 +123,13 @@ export default function CrmReports() {
       vendors: vendors.data.map((row: Record<string, unknown>) => ({ id: String(row.id), number: String(row.vendor_number ?? ""), name: String(row.name ?? "") })),
       salesInvoices: salesInvoices.data.map((row: Record<string, unknown>) => ({ id: String(row.id), date: dateText(row.date), dueDate: dateText(row.due_date), partyId: String(row.customer_id ?? ""), partyName: String(row.customer ?? ""), total: amount(row.total), outstanding: outstandingOf(row) })),
       salesNotes: mapNotes(salesNotes.data),
-      customerPayments: customerPayments.data.map((row: Record<string, unknown>) => ({ number: String(row.payment_number ?? row.id), date: dateText(row.payment_date), amount: amount(row.amount), invoiceId: String(row.invoice_id ?? ""), customerId: String(row.customer_id ?? "") })),
+      // الدفعة الملغاة بقيد عكسي: سطرها الأصلي وسطر عكسها بتاريخ الإلغاء (كسداد المورد الملغى)
+      customerPayments: customerPayments.data.flatMap((row: Record<string, unknown>) => {
+        const payment = { number: String(row.payment_number ?? row.id), date: dateText(row.payment_date), amount: amount(row.amount), invoiceId: String(row.invoice_id ?? ""), customerId: String(row.customer_id ?? "") };
+        return row.status === "reversed" && row.reversed_on
+          ? [payment, { ...payment, number: `${payment.number} ↩`, date: dateText(row.reversed_on), amount: -payment.amount }]
+          : [payment];
+      }),
       posMovements: posMovements.data.map((row: Record<string, unknown>) => ({ number: String(row.reference ?? row.id ?? ""), kind: String(row.kind ?? ""), date: dateText(row.movement_date), amount: amount(row.amount), invoiceId: String(row.invoice_id ?? "") })),
       purchaseInvoices: purchaseInvoices.data.map((row: Record<string, unknown>) => ({ id: String(row.id), date: dateText(row.date), dueDate: dateText(row.due_date), partyId: String(row.vendor_id ?? ""), partyName: String(row.vendor ?? ""), total: amount(row.total), outstanding: outstandingOf(row) })),
       purchaseNotes: mapNotes(purchaseNotes.data),
@@ -225,7 +232,9 @@ export default function CrmReports() {
       ));
       // السند مرتبط دائمًا بفاتورة؛ نأخذ سندات الفواتير الظاهرة فقط حتى لا يختل الرصيد
       data.customerPayments.filter((payment) => invoiceIds.has(payment.invoiceId)).forEach((payment) =>
-        movements.push({ date: payment.date, reference: payment.number, description: `${t("سند قبض")} — ${payment.invoiceId}`, debit: 0, credit: payment.amount }));
+        movements.push(payment.amount >= 0
+          ? { date: payment.date, reference: payment.number, description: `${t("سند قبض")} — ${payment.invoiceId}`, debit: 0, credit: payment.amount }
+          : { date: payment.date, reference: payment.number, description: `${t("عكس سند قبض")} — ${payment.invoiceId}`, debit: -payment.amount, credit: 0 }));
       // نقاط البيع: المبلغ المردود للعميل عن مرتجعه (مدين)، وفرق تقريب ضريبة المرتجعات
       data.posMovements.filter((movement) => invoiceIds.has(movement.invoiceId) && movement.amount !== 0).forEach((movement) => {
         const label = movement.kind === "refund" ? "رد مبلغ مرتجع نقطة البيع" : "فرق تقريب مرتجعات نقطة البيع";

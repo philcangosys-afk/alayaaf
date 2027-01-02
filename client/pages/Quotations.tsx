@@ -12,6 +12,8 @@ import {
   Download,
   Loader2,
   Send,
+  Copy,
+  Printer,
 } from "lucide-react";
 import { cn, escapeHtml, riyadhDateString } from "@/lib/utils";
 import {
@@ -21,8 +23,9 @@ import {
   FilterSelect,
   FilterActions,
   DataTable,
-  ActionBtn,
+  STICKY_ACTIONS_CELL,
 } from "@/components/SalesPageUI";
+import RowActionsMenu from "@/components/sales/RowActionsMenu";
 import { toast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabaseClient";
 import { useI18n } from "@/i18n";
@@ -172,6 +175,8 @@ export default function Quotations() {
   const [selectedQuotation, setSelectedQuotation] =
     useState<QuotationRow | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  // SL-01: تكرار عرض سعر كعرض جديد (مفتوح) برقم وتاريخ جديدين
+  const [duplicateFrom, setDuplicateFrom] = useState<QuotationRow | null>(null);
 
   useEffect(() => {
     const loadQuotations = async () => {
@@ -193,6 +198,12 @@ export default function Quotations() {
   const refresh = () => setRefreshKey((k) => k + 1);
 
   const handleDelete = async (quotationId: string) => {
+    // SL-01: الحذف للعرض المفتوح (المسودة) فقط؛ المرسل أو المغلق لا يُحذف
+    const target = quotations.find((row) => row.id === quotationId);
+    if (target && target.status !== "مفتوح") {
+      toast({ title: t("لا يُحذف عرض سعر مرسل أو مغلق"), variant: "destructive" });
+      return;
+    }
     if (!confirm(t("هل تريد حذف عرض السعر؟"))) return;
 
     const { error } = await supabase
@@ -343,7 +354,14 @@ export default function Quotations() {
         {view === "list" && (
           <QuotationsList
             quotations={quotations}
-            onCreateClick={() => setView("create")}
+            onCreateClick={() => {
+              setDuplicateFrom(null);
+              setView("create");
+            }}
+            onDuplicate={(quotation) => {
+              setDuplicateFrom(quotation);
+              setView("create");
+            }}
             onView={(quotation) => {
               setSelectedQuotation(quotation);
               setView("details");
@@ -359,7 +377,9 @@ export default function Quotations() {
 
         {view === "create" && (
           <QuotationEditor
+            key={duplicateFrom ? `duplicate-${duplicateFrom.id}` : "blank"}
             mode="create"
+            duplicateFrom={duplicateFrom ?? undefined}
             onBack={() => setView("list")}
             onSaved={(newRow) => {
               setQuotations((prev) => [newRow, ...prev]);
@@ -401,6 +421,7 @@ export default function Quotations() {
 function QuotationsList({
   quotations,
   onCreateClick,
+  onDuplicate,
   onView,
   onEdit,
   onDelete,
@@ -408,6 +429,7 @@ function QuotationsList({
 }: {
   quotations: QuotationRow[];
   onCreateClick: () => void;
+  onDuplicate: (quotation: QuotationRow) => void;
   onView: (quotation: QuotationRow) => void;
   onEdit: (quotation: QuotationRow) => void;
   onDelete: (quotationId: string) => void;
@@ -474,50 +496,37 @@ function QuotationsList({
         />
       </FilterBar>
 
+      {/* SL-01: الجدول من اليمين: الرقم ثم العميل ثم التواريخ ثم الحالة ثم الإجمالي، والإجراءات (⋮) في أقصى اليسار */}
       <DataTable
         headers={[
-          t("الإجراءات"),
+          t("رقم العرض"),
+          t("العميل"),
+          t("تاريخ العرض"),
+          t("تاريخ الصلاحية"),
           t("الحالة"),
           t("الإجمالي"),
-          t("العميل"),
-          t("تاريخ الصلاحية"),
-          t("تاريخ العرض"),
-          t("رقم العرض"),
+          t("الإجراءات"),
         ]}
         gradient="from-[#1e293b] to-[#334155]"
+        minWidthClass="min-w-[900px]"
+        stickyLastColumn
       >
         {filteredQuotations.map((row, idx) => (
           <tr
             key={row.id}
             className={cn("hover:bg-muted/30", idx % 2 !== 0 && "bg-muted/10")}
           >
-            <td className="px-5 py-3.5 align-middle">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <ActionBtn
-                  icon={Eye}
-                  label={t("عرض")}
-                  color="blue"
-                  onClick={() => onView(row)}
-                />
-                <ActionBtn
-                  icon={Edit}
-                  label={t("تعديل")}
-                  color="emerald"
-                  onClick={() => onEdit(row)}
-                />
-                <ActionBtn
-                  icon={Download}
-                  label="PDF"
-                  color="slate"
-                  onClick={() => onDownloadPdf(row)}
-                />
-                <ActionBtn
-                  icon={Trash2}
-                  label={t("حذف")}
-                  color="red"
-                  onClick={() => onDelete(row.id)}
-                />
-              </div>
+            <td className="px-5 py-3.5 font-bold text-primary whitespace-nowrap">
+              <button type="button" onClick={() => onView(row)} className="hover:underline">
+                {row.id}
+              </button>
+            </td>
+            <td className="px-5 py-3.5">{row.customer || "-"}</td>
+            <td className="px-5 py-3.5 text-muted-foreground whitespace-nowrap">
+              {row.date ? formatDate(row.date) : "-"}
+            </td>
+            <td className="px-5 py-3.5 text-muted-foreground whitespace-nowrap">
+              {row.validity ? formatDate(row.validity) : "-"}
             </td>
             <td className="px-5 py-3.5" style={{ textAlign: "start" }}>
               <span
@@ -536,14 +545,19 @@ function QuotationsList({
               })}{" "}
               {t("ريال")}
             </td>
-            <td className="px-5 py-3.5">{row.customer || "-"}</td>
-            <td className="px-5 py-3.5 text-muted-foreground">
-              {row.validity ? formatDate(row.validity) : "-"}
+            <td className={STICKY_ACTIONS_CELL}>
+              <RowActionsMenu
+                label={t("الإجراءات")}
+                actions={[
+                  { key: "view", label: t("عرض العرض"), icon: Eye, onSelect: () => onView(row) },
+                  { key: "edit", label: t("تعديل"), icon: Edit, onSelect: () => onEdit(row) },
+                  { key: "duplicate", label: t("تكرار كعرض جديد"), icon: Copy, onSelect: () => onDuplicate(row) },
+                  { key: "pdf", label: t("طباعة / PDF"), icon: Printer, separated: true, onSelect: () => onDownloadPdf(row) },
+                  // الحذف للعرض المفتوح (المسودة) فقط
+                  { key: "delete", label: t("حذف المسودة"), icon: Trash2, tone: "danger", separated: true, hidden: row.status !== "مفتوح", onSelect: () => onDelete(row.id) },
+                ]}
+              />
             </td>
-            <td className="px-5 py-3.5 text-muted-foreground">
-              {row.date ? formatDate(row.date) : "-"}
-            </td>
-            <td className="px-5 py-3.5 font-bold text-primary">{row.id}</td>
           </tr>
         ))}
       </DataTable>
@@ -554,35 +568,41 @@ function QuotationsList({
 function QuotationEditor({
   mode,
   initialData,
+  duplicateFrom,
   onBack,
   onSaved,
 }: {
   mode: "create" | "edit";
   initialData?: QuotationRow;
+  /** SL-01: بيانات العرض المكرر (العميل والبنود والملاحظات)؛ الرقم والتواريخ جديدة والحالة «مفتوح» */
+  duplicateFrom?: QuotationRow;
   onBack: () => void;
   onSaved: (quotation: QuotationRow) => void;
 }) {
   const { t, direction, formatNumber } = useI18n();
+  const seed = initialData ?? duplicateFrom;
   const [quotationId, setQuotationId] = useState(initialData?.id ?? "");
   const [date, setDate] = useState(initialData?.date ?? "");
   const [validity, setValidity] = useState(initialData?.validity ?? "");
-  const [customer, setCustomer] = useState(initialData?.customer ?? "");
+  const [customer, setCustomer] = useState(seed?.customer ?? "");
   const [customerVat, setCustomerVat] = useState(
-    initialData?.customerVat ?? "",
+    seed?.customerVat ?? "",
   );
   const [customerAddress, setCustomerAddress] = useState(
-    initialData?.customerAddress ?? "",
+    seed?.customerAddress ?? "",
   );
   const [referenceNo, setReferenceNo] = useState(
-    initialData?.referenceNo ?? "",
+    seed?.referenceNo ?? "",
   );
   const [projectName, setProjectName] = useState(
-    initialData?.projectName ?? "",
+    seed?.projectName ?? "",
   );
-  const [notes, setNotes] = useState(initialData?.notes ?? "");
+  const [notes, setNotes] = useState(seed?.notes ?? "");
   const [status, setStatus] = useState(initialData?.status ?? "مفتوح");
   const [items, setItems] = useState<QuotationItem[]>(
-    initialData?.items?.length ? initialData.items : [createDefaultItem(1)],
+    seed?.items?.length
+      ? seed.items.map((item, index) => (initialData ? item : { ...item, id: index + 1 }))
+      : [createDefaultItem(1)],
   );
   const [customers, setCustomers] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -751,6 +771,12 @@ function QuotationEditor({
           </button>
         </div>
       </div>
+
+      {duplicateFrom && !initialData ? (
+        <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-start text-sm font-semibold text-sky-800">
+          {t("عرض جديد منسوخ من")} {duplicateFrom.id} — {t("راجع البيانات قبل الحفظ؛ الرقم والتاريخ جديدان")}
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
         <QuotePreview

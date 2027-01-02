@@ -10,6 +10,7 @@ import { supabase } from "@/lib/supabaseClient";
 import ZatcaQrCode from "@/components/ZatcaQrCode";
 import { useI18n } from "@/i18n";
 import { COMPANY_PROFILE } from "@/lib/companyProfile";
+import { useLocation, useNavigate } from "react-router-dom";
 
 const zatcaStatusLabels: Record<string, string> = {
   pending: "بانتظار الإرسال",
@@ -598,6 +599,13 @@ export default function SalesCreditNote() {
   // الإشعارات السابقة على الفاتورة المختارة ورصيدها (تُحمَّل عند اختيار الفاتورة وتُفحص مجددًا قبل الحفظ)
   const [invoiceCredits, setInvoiceCredits] = useState<InvoiceCreditsState | null>(null);
   const [creditsReload, setCreditsReload] = useState(0);
+  // SL-01: «إنشاء مرتجع» من قائمة الفواتير يفتح إشعارًا دائنًا مرتبطًا بالفاتورة الأصلية
+  const location = useLocation();
+  const navigate = useNavigate();
+  const pendingCreditInvoice = useRef<string>(
+    String((location.state as { creditInvoiceId?: string } | null)?.creditInvoiceId ?? ""),
+  );
+  const [invoicesLoaded, setInvoicesLoaded] = useState(false);
 
   useEffect(() => {
     const load = async () => {
@@ -717,8 +725,37 @@ export default function SalesCreditNote() {
         }));
       }
     };
-    load();
+    void load().finally(() => setInvoicesLoaded(true));
   }, []);
+
+  useEffect(() => {
+    if (!pendingCreditInvoice.current) return;
+    // لا يعود الطلب عند تحديث الصفحة
+    navigate(location.pathname, { replace: true, state: null });
+  }, []);
+
+  useEffect(() => {
+    const invoiceId = pendingCreditInvoice.current;
+    if (!invoicesLoaded || !invoiceId) return;
+    pendingCreditInvoice.current = "";
+    const invoice = invoices.find((item) => item.id === invoiceId);
+    if (!invoice) {
+      toast({
+        title: t("لا يصدر إشعار دائن على هذه الفاتورة"),
+        description: `${invoiceId}: ${t("تظهر الفواتير المرحّلة التي قبلتها الهيئة فقط")}`,
+        variant: "destructive",
+      });
+      return;
+    }
+    requestIdRef.current = crypto.randomUUID();
+    setCreditLines({});
+    setInvoiceCredits(null);
+    const nextForm = createEmptyForm(nextSequence);
+    nextForm.items = nextForm.items.map((item) => ({ ...item, account: defaultRevenueAccount }));
+    setForm({ ...nextForm, noteType: "sales_credit", originalInvoiceId: invoice.id, customer: invoice.customer, reference: invoice.id });
+    setMode("create");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invoicesLoaded, invoices]);
 
   const selectedInvoice = invoices.find((invoice) => invoice.id === form.originalInvoiceId);
   // الإشعار الدائن من بنود الفاتورة (البنود مقفلة، والمدخل الكمية والنسبة)؛ المدين أو الفاتورة بلا بنود: بنود حرة كما كانت

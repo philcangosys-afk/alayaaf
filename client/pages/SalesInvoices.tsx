@@ -20,6 +20,8 @@ import {
   Loader2,
   Save,
   RefreshCw,
+  Copy,
+  Undo2,
 } from "lucide-react";
 import {
   cn,
@@ -34,7 +36,7 @@ import {
   FilterSelect,
   FilterActions,
   DataTable,
-  ActionBtn,
+  STICKY_ACTIONS_CELL,
 } from "@/components/SalesPageUI";
 import { toast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabaseClient";
@@ -48,7 +50,11 @@ import { MONEY_DECIMALS, PRICE_DECIMALS, QUANTITY_DECIMALS, invoiceTotals } from
 import { COMPANY_PROFILE } from "@/lib/companyProfile";
 import { checkPerm } from "@/lib/authSession";
 import { useRolePermissions } from "@/hooks/useRolePermissions";
-import { listMyTreasuryAccounts, treasuryErrorText, type UsableTreasury } from "@/lib/treasury";
+import RowActionsMenu from "@/components/sales/RowActionsMenu";
+import InvoicePaymentsPanel from "@/components/sales/InvoicePaymentsPanel";
+import InvoiceStockPanel from "@/components/sales/InvoiceStockPanel";
+import type { PaymentOutcome } from "@/lib/salesPayments";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 
 const statusColors: Record<string, string> = {
   "مدفوعة بالكامل": "bg-green-600 text-white",
@@ -67,6 +73,14 @@ const zatcaStatusLabels: Record<string, string> = {
 const accountingStatusLabels: Record<string, string> = {
   unposted: "غير مُرحّلة",
   posted: "قيد مُرحّل",
+  failed: "فشل الترحيل",
+  reversed: "قيد معكوس",
+};
+
+// SL-01: حالة القيد في جدول الفواتير (مسودة / مرحّل)
+const accountingListLabels: Record<string, string> = {
+  unposted: "مسودة",
+  posted: "مرحّل",
   failed: "فشل الترحيل",
   reversed: "قيد معكوس",
 };
@@ -438,6 +452,18 @@ type CustomerOption = {
 const parseCurrency = (value: string) =>
   Number(value.replace(/[^0-9.]/g, "")) || 0;
 
+// SL-01: بيانات الفاتورة لنافذة الدفعات (المتبقي بإشارته)
+const toPaymentsInvoice = (invoice: Invoice) => ({
+  id: invoice.id,
+  customer: invoice.customer,
+  date: invoice.date,
+  total: parseCurrency(invoice.total),
+  paid: parseCurrency(invoice.paid),
+  remaining: remainingToPay(invoice.remaining),
+  status: invoice.status,
+  posted: invoice.accountingStatus === "posted",
+});
+
 // المتبقي بإشارته (المتبقي السالب بعد إشعار دائن يُعد مسددًا)؛ لإخفاء «تسديد» فقط ولا يغيّر الحسابات
 const remainingToPay = (value: string) => {
   const amount = Number(String(value ?? "").replace(/[^0-9.-]/g, ""));
@@ -575,8 +601,11 @@ export default function SalesInvoices() {
   const { t, locale, direction, formatDate, formatNumber } =
     useSalesInvoicesI18n();
   const [view, setView] = useState<
-    "list" | "create" | "details" | "edit" | "payment"
+    "list" | "create" | "details" | "edit"
   >("list");
+  // SL-01: نافذة دفعات الفاتورة، والفاتورة المكررة كمسودة جديدة
+  const [paymentsInvoice, setPaymentsInvoice] = useState<Invoice | null>(null);
+  const [duplicateFrom, setDuplicateFrom] = useState<Invoice | null>(null);
   const [invoices, setInvoices] = useState<Invoice[]>(initialInvoices);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const { permissions } = useRolePermissions();
@@ -742,6 +771,23 @@ export default function SalesInvoices() {
     setInvoices((prev) =>
       prev.map((invoice) => (invoice.id === updated.id ? updated : invoice)),
     );
+  };
+
+  // SL-01: بعد إضافة دفعة أو تعديلها أو إلغائها: المدفوع والمتبقي وحالة السداد كما أعادتها القاعدة
+  const handlePaymentChanged = (invoiceId: string, outcome: PaymentOutcome) => {
+    const apply = (invoice: Invoice): Invoice =>
+      invoice.id !== invoiceId
+        ? invoice
+        : {
+            ...invoice,
+            paid: `ريال ${outcome.paid.toFixed(2)}`,
+            remaining: `ريال ${outcome.remaining.toFixed(2)}`,
+            status: outcome.status || invoice.status,
+            statusColor: statusColors[outcome.status || invoice.status] ?? "bg-slate-500 text-white",
+          };
+    setInvoices((prev) => prev.map(apply));
+    setSelectedInvoice((current) => (current ? apply(current) : current));
+    setPaymentsInvoice((current) => (current ? apply(current) : current));
   };
 
   const handlePostAccounting = async (invoice: Invoice) => {
@@ -1066,7 +1112,10 @@ export default function SalesInvoices() {
       <div dir={direction} className="mx-auto max-w-7xl">
         {view === "list" && (
           <InvoicesList
-            onCreateClick={() => setView("create")}
+            onCreateClick={() => {
+              setDuplicateFrom(null);
+              setView("create");
+            }}
             onView={(invoice) => {
               setSelectedInvoice(invoice);
               setView("details");
@@ -1075,9 +1124,13 @@ export default function SalesInvoices() {
               setSelectedInvoice(invoice);
               setView("edit");
             }}
-            onPayment={(invoice) => {
-              setSelectedInvoice(invoice);
-              setView("payment");
+            onPayments={(invoice) => setPaymentsInvoice(invoice)}
+            onCreateReturn={(invoice) =>
+              navigate("/sales/credit-note", { state: { creditInvoiceId: invoice.id } })
+            }
+            onDuplicate={(invoice) => {
+              setDuplicateFrom(invoice);
+              setView("create");
             }}
             onPostAccounting={handlePostAccounting}
             onDelete={handleDelete}
@@ -1089,17 +1142,19 @@ export default function SalesInvoices() {
         )}
         {view === "create" && (
           <InvoiceForm
-            key={aiDraft ? "ai-draft" : "blank"}
+            key={aiDraft ? "ai-draft" : duplicateFrom ? `duplicate-${duplicateFrom.id}` : "blank"}
             onBack={() => setView("list")}
             onSaved={handleSaved}
             onPrint={handleDownloadPdf}
             aiDraft={aiDraft}
+            duplicateFrom={aiDraft ? null : duplicateFrom}
           />
         )}
         {view === "details" && selectedInvoice && (
           <InvoiceDetails
             invoice={selectedInvoice}
             onBack={() => setView("list")}
+            onPaymentChanged={handlePaymentChanged}
           />
         )}
         {view === "edit" && selectedInvoice && (
@@ -1109,13 +1164,28 @@ export default function SalesInvoices() {
             onUpdated={handleUpdate}
           />
         )}
-        {view === "payment" && selectedInvoice && (
-          <InvoicePayment
-            invoice={selectedInvoice}
-            onBack={() => setView("list")}
-            onUpdated={handleUpdate}
-          />
-        )}
+        {/* SL-01: «الدفع» من قائمة الإجراءات: نافذة بكل دفعات الفاتورة وإضافة دفعة وتعديلها وإلغائها بقيد عكسي */}
+        <Dialog open={Boolean(paymentsInvoice)} onOpenChange={(open) => { if (!open) setPaymentsInvoice(null); }}>
+          {paymentsInvoice ? (
+            <DialogContent dir={direction} className="block max-h-[92vh] w-[96vw] max-w-5xl overflow-y-auto p-0 [&>button:last-child]:top-5 rtl:[&>button:last-child]:left-5 rtl:[&>button:last-child]:right-auto">
+              <div className="border-b border-slate-200 bg-slate-50 px-6 py-4 text-start">
+                <DialogTitle className="text-base font-extrabold text-foreground">
+                  {t("دفعات الفاتورة")} {paymentsInvoice.id}
+                </DialogTitle>
+                <DialogDescription className="mt-1 text-[13px] text-muted-foreground">
+                  {paymentsInvoice.customer} — {paymentsInvoice.date ? formatDate(paymentsInvoice.date) : "-"}
+                </DialogDescription>
+              </div>
+              <div className="px-6 pb-6 pt-4">
+                <InvoicePaymentsPanel
+                  invoice={toPaymentsInvoice(paymentsInvoice)}
+                  onChanged={(outcome) => handlePaymentChanged(paymentsInvoice.id, outcome)}
+                  autoOpenAdd
+                />
+              </div>
+            </DialogContent>
+          ) : null}
+        </Dialog>
       </div>
     </Layout>
   );
@@ -1125,7 +1195,9 @@ function InvoicesList({
   onCreateClick,
   onView,
   onEdit,
-  onPayment,
+  onPayments,
+  onCreateReturn,
+  onDuplicate,
   onPostAccounting,
   onDelete,
   onDownloadPdf,
@@ -1136,7 +1208,9 @@ function InvoicesList({
   onCreateClick: () => void;
   onView: (invoice: Invoice) => void;
   onEdit: (invoice: Invoice) => void;
-  onPayment: (invoice: Invoice) => void;
+  onPayments: (invoice: Invoice) => void;
+  onCreateReturn: (invoice: Invoice) => void;
+  onDuplicate: (invoice: Invoice) => void;
   onPostAccounting: (invoice: Invoice) => void;
   onDelete: (invoiceId: string) => void;
   onDownloadPdf: (invoice: Invoice) => void;
@@ -1176,24 +1250,31 @@ function InvoicesList({
         <FilterActions onReset={() => { setSearch(""); setStatus(""); setFromDate(""); setToDate(""); }} />
       </FilterBar>
 
+      {/* SL-01: الجدول من اليمين: الرقم ثم العميل ثم التواريخ ثم الحالات ثم المبالغ، وعمود الإجراءات (⋮) في أقصى اليسار */}
       <DataTable
         headers={[
-          t("الإجراءات"),
-          t("حالة ZATCA"),
-          t("القيد المحاسبي"),
-          ...(canViewIssuer ? [t("مصدر الفاتورة")] : []),
-          t("الحالة"),
-          t("المبلغ المتبقي"),
-          t("المبلغ المدفوع"),
-          t("الإجمالي"),
-          t("العميل"),
-          t("تاريخ الاستحقاق"),
-          t("تاريخ الفاتورة"),
           t("رقم الفاتورة"),
+          t("العميل"),
+          t("تاريخ الفاتورة"),
+          t("تاريخ الاستحقاق"),
+          t("حالة الدفع"),
+          t("حالة الزكاة"),
+          t("القيد المحاسبي"),
+          t("الإجمالي"),
+          t("المبلغ المدفوع"),
+          t("المبلغ المتبقي"),
+          ...(canViewIssuer ? [t("مصدر الفاتورة")] : []),
+          t("الإجراءات"),
         ]}
         gradient="from-[#1e293b] to-[#334155]"
+        minWidthClass="min-w-[1050px]"
+        stickyLastColumn
+        compact
       >
-        {filteredInvoices.map((invoice, i) => (
+        {filteredInvoices.map((invoice, i) => {
+          const posted = invoice.accountingStatus === "posted";
+          const zatcaAccepted = invoice.zatcaStatus === "cleared" || invoice.zatcaStatus === "reported";
+          return (
           <tr
             key={invoice.id}
             className={cn(
@@ -1201,93 +1282,39 @@ function InvoicesList({
               i % 2 !== 0 && "bg-muted/10",
             )}
           >
-            <td className="px-5 py-3.5 align-middle">
-              <div className="flex min-w-max items-center gap-1.5 whitespace-nowrap">
-                <ActionBtn
-                  icon={Eye}
-                  label={t("عرض")}
-                  color="blue"
-                  onClick={() => onView(invoice)}
-                />
-                <ActionBtn
-                  icon={Edit}
-                  label={t(
-                    invoice.accountingStatus === "posted"
-                      ? "استخدم إشعار تعديل"
-                      : "تعديل",
-                  )}
-                  color="emerald"
-                  onClick={() => {
-                    if (invoice.accountingStatus === "posted") {
-                      toast({
-                        title: t("الفاتورة مُرحّلة محاسبياً"),
-                        description: t(
-                          "استخدم إشعاراً دائناً أو مديناً لتعديل المبالغ دون كسر القيد المحاسبي.",
-                        ),
-                      });
-                      return;
-                    }
-                    onEdit(invoice);
-                  }}
-                />
-                {/* الفاتورة المسددة بالكامل لا تُسدَّد مرة أخرى */}
-                {remainingToPay(invoice.remaining) > 0.005 && (
-                  <ActionBtn
-                    icon={CreditCard}
-                    label={t("تسديد")}
-                    color="indigo"
-                    onClick={() => onPayment(invoice)}
-                  />
-                )}
-                {invoice.accountingStatus !== "posted" && (
-                  <ActionBtn
-                    icon={FileText}
-                    label={t("ترحيل محاسبي")}
-                    color="blue"
-                    onClick={() => onPostAccounting(invoice)}
-                  />
-                )}
-                {/* الفاتورة المرحّلة أو المرسلة إلى ZATCA لا تُحذف؛ تُعكس بإشعار دائن */}
-                {invoice.accountingStatus !== "posted" &&
-                  ZATCA_UNTOUCHED_STATUSES.has(invoice.zatcaStatus ?? "") && (
-                    <ActionBtn
-                      icon={Trash2}
-                      label={t("حذف")}
-                      color="red"
-                      onClick={() => onDelete(invoice.id)}
-                    />
-                  )}
-                <ActionBtn
-                  icon={Download}
-                  label="PDF"
-                  color="slate"
-                  onClick={() => {
-                    onDownloadPdf(invoice);
-                    notifyAction(
-                      t("تحميل PDF"),
-                      `${t("الفاتورة")}: ${invoice.id}`,
-                    );
-                  }}
-                />
-                {invoice.accountingStatus === "posted" &&
-                  ZATCA_RESENDABLE_STATUSES.has(
-                    invoice.zatcaStatus ?? "pending",
-                  ) && (
-                    <ActionBtn
-                      icon={RefreshCw}
-                      label={t("إعادة الإرسال للهيئة")}
-                      color="amber"
-                      onClick={() => onResendZatca(invoice)}
-                    />
-                  )}
-              </div>
+            <td className="px-3 py-3.5 align-middle text-start font-bold text-primary whitespace-nowrap">
+              <button type="button" onClick={() => onView(invoice)} className="hover:underline">
+                {invoice.id}
+              </button>
             </td>
-            <td className="px-5 py-3.5 align-middle text-start">
+            <td className="px-3 py-3.5 align-middle text-start text-foreground font-medium">
+              {invoice.customer}
+            </td>
+            <td className="px-3 py-3.5 align-middle text-start text-muted-foreground text-[13px] whitespace-nowrap">
+              {invoice.date ? formatDate(invoice.date) : "-"}
+            </td>
+            <td className="px-3 py-3.5 align-middle text-start text-muted-foreground text-[13px] whitespace-nowrap">
+              {invoice.dueDate ? formatDate(invoice.dueDate) : "-"}
+            </td>
+            <td className="px-3 py-3.5 align-middle text-start">
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-[11px] font-bold whitespace-nowrap",
+                  invoice.status === "مدفوعة بالكامل"
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : invoice.status === "مدفوعة جزئياً"
+                      ? "bg-amber-50 text-amber-700 border-amber-200"
+                      : "bg-sky-50 text-sky-700 border-sky-200",
+                )}
+              >
+                {t(invoice.status)}
+              </span>
+            </td>
+            <td className="px-3 py-3.5 align-middle text-start">
               <span
                 className={cn(
                   "inline-flex rounded-full border px-3 py-0.5 text-[11px] font-bold whitespace-nowrap",
-                  invoice.zatcaStatus === "cleared" ||
-                    invoice.zatcaStatus === "reported"
+                  zatcaAccepted
                     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                     : invoice.zatcaStatus === "rejected"
                       ? "bg-rose-50 text-rose-700 border-rose-200"
@@ -1303,62 +1330,80 @@ function InvoicesList({
                 )}
               </span>
             </td>
-            <td className="px-5 py-3.5 align-middle text-start">
+            <td className="px-3 py-3.5 align-middle text-start">
               <span
                 className={cn(
                   "inline-flex rounded-full border px-3 py-0.5 text-[11px] font-bold whitespace-nowrap",
-                  invoice.accountingStatus === "posted"
+                  posted
                     ? "bg-blue-50 text-blue-700 border-blue-200"
-                    : "bg-amber-50 text-amber-700 border-amber-200",
+                    : invoice.accountingStatus === "failed"
+                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                      : "bg-amber-50 text-amber-700 border-amber-200",
                 )}
               >
                 {t(
-                  accountingStatusLabels[
-                    invoice.accountingStatus ?? "unposted"
-                  ] ??
+                  accountingListLabels[invoice.accountingStatus ?? "unposted"] ??
                     invoice.accountingStatus ??
                     "",
                 )}
               </span>
             </td>
-            {canViewIssuer && <td className="px-5 py-3.5 align-middle text-start whitespace-nowrap">{invoice.issuerName || "—"}</td>}
-            <td className="px-5 py-3.5 align-middle text-start">
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-[11px] font-bold whitespace-nowrap",
-                  invoice.status === "مدفوعة بالكامل"
-                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                    : invoice.status === "مدفوعة جزئياً"
-                      ? "bg-amber-50 text-amber-700 border-amber-200"
-                      : "bg-sky-50 text-sky-700 border-sky-200",
-                )}
-              >
-                {t(invoice.status)}
-              </span>
-            </td>
-            <td className="px-5 py-3.5 align-middle text-start whitespace-nowrap text-red-500 font-semibold text-[13px]">
-              {formatNumber(parseCurrency(invoice.remaining))} {t("ريال")}
-            </td>
-            <td className="px-5 py-3.5 align-middle text-start whitespace-nowrap text-emerald-600 font-semibold text-[13px]">
-              {formatNumber(parseCurrency(invoice.paid))} {t("ريال")}
-            </td>
-            <td className="px-5 py-3.5 align-middle text-start whitespace-nowrap font-bold text-primary">
+            <td className="px-3 py-3.5 align-middle text-start whitespace-nowrap font-bold text-primary">
               {formatNumber(parseCurrency(invoice.total))} {t("ريال")}
             </td>
-            <td className="px-5 py-3.5 align-middle text-start text-foreground font-medium">
-              {invoice.customer}
+            <td className="px-3 py-3.5 align-middle text-start whitespace-nowrap text-emerald-600 font-semibold text-[13px]">
+              {formatNumber(parseCurrency(invoice.paid))} {t("ريال")}
             </td>
-            <td className="px-5 py-3.5 align-middle text-start text-muted-foreground text-[13px]">
-              {invoice.dueDate ? formatDate(invoice.dueDate) : "-"}
+            <td className="px-3 py-3.5 align-middle text-start whitespace-nowrap text-red-500 font-semibold text-[13px]">
+              {formatNumber(parseCurrency(invoice.remaining))} {t("ريال")}
             </td>
-            <td className="px-5 py-3.5 align-middle text-start text-muted-foreground text-[13px]">
-              {invoice.date ? formatDate(invoice.date) : "-"}
-            </td>
-            <td className="px-5 py-3.5 align-middle text-start font-bold text-primary hover:underline cursor-pointer">
-              {invoice.id}
+            {canViewIssuer && <td className="px-3 py-3.5 align-middle text-start whitespace-nowrap">{invoice.issuerName || "—"}</td>}
+            <td className={STICKY_ACTIONS_CELL}>
+              <RowActionsMenu
+                label={t("الإجراءات")}
+                actions={[
+                  { key: "view", label: t("عرض الفاتورة"), icon: Eye, onSelect: () => onView(invoice) },
+                  // الدفعات تُسجَّل على الفاتورة المرحّلة فقط؛ النافذة تعرض الدفعات السابقة حتى لو سُددت بالكامل
+                  { key: "pay", label: t("الدفع"), icon: CreditCard, hidden: !posted, onSelect: () => onPayments(invoice) },
+                  // المرتجع إشعار دائن مرتبط بالفاتورة، ولا يصدر إلا لفاتورة قبلتها الهيئة
+                  { key: "return", label: t("إنشاء مرتجع (إشعار دائن)"), icon: Undo2, hidden: !(posted && zatcaAccepted), onSelect: () => onCreateReturn(invoice) },
+                  { key: "duplicate", label: t("تكرار كفاتورة جديدة"), icon: Copy, onSelect: () => onDuplicate(invoice) },
+                  { key: "edit", label: t("تعديل"), icon: Edit, hidden: posted, onSelect: () => onEdit(invoice) },
+                  { key: "post", label: t("ترحيل محاسبي"), icon: FileText, hidden: posted, onSelect: () => onPostAccounting(invoice) },
+                  {
+                    key: "pdf",
+                    label: t("طباعة / PDF"),
+                    icon: Printer,
+                    separated: true,
+                    onSelect: () => {
+                      onDownloadPdf(invoice);
+                      notifyAction(t("تحميل PDF"), `${t("الفاتورة")}: ${invoice.id}`);
+                    },
+                  },
+                  {
+                    key: "resend",
+                    label: t("إعادة الإرسال للهيئة"),
+                    icon: RefreshCw,
+                    tone: "warning",
+                    hidden: !(posted && ZATCA_RESENDABLE_STATUSES.has(invoice.zatcaStatus ?? "pending")),
+                    onSelect: () => onResendZatca(invoice),
+                  },
+                  // الحذف للمسودة فقط: غير مرحّلة ولم تلمس الهيئة. الصادرة أو المرحّلة تُعكس بإشعار دائن
+                  {
+                    key: "delete",
+                    label: t("حذف المسودة"),
+                    icon: Trash2,
+                    tone: "danger",
+                    separated: true,
+                    hidden: posted || !ZATCA_UNTOUCHED_STATUSES.has(invoice.zatcaStatus ?? ""),
+                    onSelect: () => onDelete(invoice.id),
+                  },
+                ]}
+              />
             </td>
           </tr>
-        ))}
+          );
+        })}
       </DataTable>
     </div>
   );
@@ -1367,11 +1412,16 @@ function InvoicesList({
 function InvoiceDetails({
   invoice,
   onBack,
+  onPaymentChanged,
 }: {
   invoice: Invoice;
   onBack: () => void;
+  onPaymentChanged: (invoiceId: string, outcome: PaymentOutcome) => void;
 }) {
   const { t, direction, formatDate, formatNumber } = useSalesInvoicesI18n();
+  // SL-01: تبويبات عرض الفاتورة: المستند، والمدفوعات، وحركات المخزون
+  const [tab, setTab] = useState<"document" | "payments" | "stock">("document");
+  const posted = invoice.accountingStatus === "posted";
   const [lineItems, setLineItems] = useState<
     Array<{
       id: number;
@@ -1454,7 +1504,58 @@ function InvoiceDetails({
         </div>
       </div>
 
-      <div className="p-4">
+      <div className="grid grid-cols-2 gap-3 rounded-2xl border border-border/50 bg-white px-5 py-4 text-start shadow-sm md:grid-cols-3 lg:grid-cols-6">
+        {[
+          { label: t("رقم الفاتورة"), value: invoice.id },
+          { label: t("العميل"), value: invoice.customer || "—" },
+          { label: t("حالة الدفع"), value: t(invoice.status) },
+          { label: t("حالة الزكاة"), value: t(zatcaStatusLabels[invoice.zatcaStatus ?? "pending"] ?? invoice.zatcaStatus ?? "") },
+          { label: t("القيد المحاسبي"), value: t(accountingListLabels[invoice.accountingStatus ?? "unposted"] ?? invoice.accountingStatus ?? "") },
+          { label: t("المتبقي"), value: `${formatNumber(remainingToPay(invoice.remaining), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${t("ريال")}` },
+        ].map((item) => (
+          <div key={item.label} className="min-w-0">
+            <div className="text-[11px] font-semibold text-muted-foreground">{item.label}</div>
+            <div className="mt-0.5 truncate text-[13px] font-bold text-foreground">{item.value}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap gap-1 rounded-2xl border border-border/50 bg-white p-1.5 shadow-sm">
+        {([
+          ["document", "الفاتورة"],
+          ["payments", "المدفوعات"],
+          ["stock", "حركات المخزون"],
+        ] as const).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setTab(key)}
+            className={cn(
+              "rounded-xl px-4 py-2 text-sm font-bold transition-colors",
+              tab === key ? "bg-slate-800 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100",
+            )}
+          >
+            {t(label)}
+          </button>
+        ))}
+      </div>
+
+      {tab === "payments" ? (
+        <div className="rounded-2xl border border-border/50 bg-white p-5 shadow-sm">
+          <InvoicePaymentsPanel
+            invoice={{ ...toPaymentsInvoice(invoice), posted }}
+            onChanged={(outcome) => onPaymentChanged(invoice.id, outcome)}
+          />
+        </div>
+      ) : null}
+
+      {tab === "stock" ? (
+        <div className="rounded-2xl border border-border/50 bg-white p-5 shadow-sm">
+          <InvoiceStockPanel invoiceId={invoice.id} />
+        </div>
+      ) : null}
+
+      <div className={cn("p-4", tab !== "document" && "hidden")}>
         <div className="rounded-2xl bg-white border border-border/50 shadow-sm overflow-hidden animate-fade-in-up">
           <div className="p-6 space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
@@ -2301,276 +2402,19 @@ function InvoiceEdit({
   );
 }
 
-function InvoicePayment({
-  invoice,
-  onBack,
-  onUpdated,
-}: {
-  invoice: Invoice;
-  onBack: () => void;
-  onUpdated: (invoice: Invoice) => void;
-}) {
-  const { t, direction, formatNumber, locale } = useSalesInvoicesI18n();
-  const remainingValue = parseCurrency(invoice.remaining);
-  const fullyPaid = remainingToPay(invoice.remaining) <= 0.005;
-  const [amount, setAmount] = useState(remainingValue.toFixed(2));
-  const [paymentMethod, setPaymentMethod] = useState("تحويل بنكي");
-  const [paymentReference, setPaymentReference] = useState("");
-  // يمنع تسجيل سند قبض مكرر عند النقر أكثر من مرة أثناء التنفيذ
-  const paymentInFlight = useRef(false);
-  const [savingPayment, setSavingPayment] = useState(false);
-  // TR-01: حساب الإيداع من الخزائن والبنوك المتاحة للمستخدم. null: قبل تشغيل TR2، فيبقى السداد كما كان (1111 أو 1113 أو 1112)
-  const [depositAccounts, setDepositAccounts] = useState<UsableTreasury[] | null>(null);
-  const [depositLoading, setDepositLoading] = useState(true);
-  // خطأ تحميل القائمة (غير «الدالة غير موجودة»): لا نرجع للتحصيل القديم بصمت، ويتوقف الحفظ حتى تُعاد المحاولة
-  const [depositError, setDepositError] = useState("");
-  const [depositReload, setDepositReload] = useState(0);
-  const [depositCode, setDepositCode] = useState("");
-  const depositKind = paymentMethod === "نقدي" ? "cash" : paymentMethod === "شيك" ? null : "bank";
-  const depositOptions = (depositAccounts ?? []).filter((account) => account.kind === depositKind);
-
-  useEffect(() => {
-    let active = true;
-    setDepositLoading(true);
-    setDepositError("");
-    void listMyTreasuryAccounts({ strict: true })
-      .then((accounts) => {
-        if (!active) return;
-        setDepositAccounts(accounts);
-        setDepositLoading(false);
-      })
-      .catch((loadError) => {
-        if (!active) return;
-        setDepositAccounts(null);
-        setDepositError(String(loadError instanceof Error ? loadError.message : loadError) || "TREASURY_LIST_FAILED");
-        setDepositLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [depositReload]);
-
-  useEffect(() => {
-    if (!depositAccounts || !depositKind) return;
-    if (depositOptions.some((account) => account.code === depositCode)) return;
-    const legacy = depositKind === "cash" ? "1111" : "1113";
-    setDepositCode(depositOptions.find((account) => account.code === legacy)?.code ?? depositOptions[0]?.code ?? "");
-  }, [paymentMethod, depositAccounts]);
-
-  const handleSave = async () => {
-    if (paymentInFlight.current || fullyPaid || depositLoading || depositError) return;
-    const paymentAmount = Math.round((Math.max(Number(amount) || 0, 0)) * 100) / 100;
-    if (paymentAmount <= 0 || paymentAmount > remainingValue) {
-      toast({
-        title: t("مبلغ السداد غير صحيح"),
-        description: t("يجب أن يكون المبلغ أكبر من صفر ولا يتجاوز المتبقي"),
-        variant: "destructive",
-      });
-      return;
-    }
-
-    if (depositAccounts && depositKind && !depositCode) {
-      toast({ title: t("اختر حساب الإيداع"), variant: "destructive" });
-      return;
-    }
-
-    paymentInFlight.current = true;
-    setSavingPayment(true);
-    let data: any = null;
-    let error: any = null;
-    try {
-      const response = depositAccounts
-        ? await supabase.rpc("record_customer_payment_to_account", {
-            p_invoice_id: invoice.id,
-            p_amount: paymentAmount,
-            p_payment_method: paymentMethod,
-            p_deposit_account_code: depositKind ? depositCode : null,
-            p_reference: paymentReference.trim() || null,
-          })
-        : await supabase.rpc("record_customer_payment", {
-            p_invoice_id: invoice.id,
-            p_amount: paymentAmount,
-            p_payment_method: paymentMethod,
-            p_reference: paymentReference.trim() || null,
-          });
-      data = response.data;
-      error = response.error;
-    } catch (rpcError) {
-      error = rpcError;
-    } finally {
-      paymentInFlight.current = false;
-      setSavingPayment(false);
-    }
-    const result = Array.isArray(data) ? data[0] : data;
-
-    if (!error && result) {
-      const nextPaid = Number(result.paid);
-      const nextRemaining = Number(result.remaining);
-      const nextStatus = String(result.invoice_status);
-      onUpdated({
-        ...invoice,
-        paid: `ريال ${nextPaid.toFixed(2)}`,
-        remaining: `ريال ${nextRemaining.toFixed(2)}`,
-        status: nextStatus,
-        statusColor: statusColors[nextStatus] ?? "bg-slate-500 text-white",
-      });
-      toast({
-        title: t("تم تسديد الفاتورة"),
-        description: `${t("رقم سند القبض")}: ${result.payment_number}`,
-      });
-      onBack();
-    } else {
-      const message = String(error?.message ?? "");
-      toast({
-        title: t("تعذر تسديد الفاتورة"),
-        description: message ? t(treasuryErrorText(message)) : t("يرجى المحاولة لاحقاً"),
-        variant: "destructive",
-      });
-    }
-  };
-
-  return (
-    <div dir={direction} className="space-y-6 pb-12">
-      <div className="flex justify-between items-center rounded-2xl bg-white border border-border/50 shadow-sm px-6 py-4 animate-fade-in-up">
-        <button
-          onClick={onBack}
-          className="px-5 py-2.5 rounded-xl border-2 border-border/60 bg-white text-sm font-semibold text-muted-foreground hover:bg-muted/30 transition-all flex items-center gap-2"
-        >
-          {t("العودة للقائمة")}
-          <ArrowLeftRight className="h-4 w-4" />
-        </button>
-        <div className="flex items-center gap-2">
-          <h1 className="text-lg font-extrabold text-foreground">
-            {t("تسديد الفاتورة")}
-          </h1>
-          <CreditCard className="h-5 w-5 text-indigo-600" />
-        </div>
-        <button
-          onClick={handleSave}
-          disabled={savingPayment || fullyPaid || depositLoading || Boolean(depositError)}
-          className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded hover:bg-indigo-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-        >
-          {savingPayment && <Loader2 className="inline h-4 w-4 animate-spin me-1" />}
-          {t("حفظ السداد")}
-        </button>
-      </div>
-      {fullyPaid && (
-        <div className="mx-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-start text-sm font-semibold text-emerald-800">
-          {t("الفاتورة مسددة بالكامل؛ لا يوجد مبلغ متبقٍ")}
-        </div>
-      )}
-
-      <div className="p-4">
-        <div className="rounded-2xl bg-white border border-border/50 shadow-sm overflow-hidden animate-fade-in-up">
-          <div className="px-6 py-4 border-b border-border/40 bg-muted/20 flex items-center justify-end gap-2">
-            <h2 className="text-sm font-bold text-foreground">
-              {t("معلومات السداد")}
-            </h2>
-          </div>
-          <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="space-y-1">
-              <label className="text-[12px] font-semibold text-muted-foreground block text-start">
-                {t("رقم الفاتورة")}
-              </label>
-              <div className="text-base text-sm font-bold text-foreground text-start">
-                {invoice.id}
-              </div>
-            </div>
-            <div className="space-y-1">
-              <label className="text-[12px] font-semibold text-muted-foreground block text-start">
-                {t("المتبقي")}
-              </label>
-              <div className="text-base text-sm font-bold text-foreground text-start">
-                {formatNumber(parseCurrency(invoice.remaining))} {t("ريال")}
-              </div>
-            </div>
-            <div className="space-y-1">
-              <label className="text-[12px] font-semibold text-muted-foreground block text-start">
-                {t("المبلغ المدفوع الآن")}
-              </label>
-              <input
-                type="number"
-                value={amount}
-                onChange={(event) => setAmount(event.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded text-sm text-start focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[12px] font-semibold text-muted-foreground block text-start">
-                {t("طريقة السداد")}
-              </label>
-              <select
-                value={paymentMethod}
-                onChange={(event) => setPaymentMethod(event.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded text-sm text-start focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none bg-white"
-              >
-                <option value="تحويل بنكي">{t("تحويل بنكي")}</option>
-                <option value="نقدي">{t("نقدي")}</option>
-                <option value="بطاقة">{t("بطاقة")}</option>
-                <option value="شيك">{t("شيك")}</option>
-              </select>
-            </div>
-            {depositError ? (
-              <div className="space-y-1 md:col-span-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 text-start">
-                {t("تعذّر تحميل حسابات الإيداع، فتوقف الحفظ حتى لا يُسجَّل السداد في حساب غير المقصود.")}{" "}
-                <button type="button" onClick={() => setDepositReload((value) => value + 1)} className="font-semibold underline">
-                  {t("إعادة المحاولة")}
-                </button>
-              </div>
-            ) : null}
-            {depositAccounts ? (
-              <div className="space-y-1">
-                <label className="text-[12px] font-semibold text-muted-foreground block text-start">
-                  {t("حساب الإيداع")}
-                </label>
-                {depositKind ? (
-                  <select
-                    value={depositCode}
-                    onChange={(event) => setDepositCode(event.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded text-sm text-start focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none bg-white"
-                  >
-                    {depositOptions.length === 0 ? <option value="">{t("لا توجد خزينة متاحة لك من هذا النوع")}</option> : null}
-                    {depositOptions.map((account) => (
-                      <option key={account.code} value={account.code}>
-                        {`${account.code} - ${locale === "en" && account.nameEn ? account.nameEn : account.name}${account.bankName ? ` (${account.bankName})` : ""}`}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <div className="w-full px-3 py-2 border border-slate-200 rounded text-sm text-start bg-slate-50 text-slate-600">
-                    {t("شيكات تحت التحصيل")} (1112)
-                  </div>
-                )}
-              </div>
-            ) : null}
-            <div className={`space-y-1 ${depositAccounts ? "" : "md:col-span-2"}`}>
-              <label className="text-[12px] font-semibold text-muted-foreground block text-start">
-                {t("مرجع السداد")}
-              </label>
-              <input
-                value={paymentReference}
-                onChange={(event) => setPaymentReference(event.target.value)}
-                placeholder={t("رقم التحويل أو الشيك — اختياري")}
-                className="w-full px-3 py-2 border border-slate-300 rounded text-sm text-start focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function InvoiceForm({
   onBack,
   onSaved,
   onPrint,
   aiDraft = null,
+  duplicateFrom = null,
 }: {
   onBack: () => void;
   onSaved: (invoice: Invoice) => void;
   onPrint: (invoice: Invoice, targetWindow?: Window | null) => Promise<void>;
   aiDraft?: SalesInvoiceAiDraft | null;
+  /** SL-01: تكرار فاتورة كمسودة جديدة: العميل والبنود والملاحظات فقط؛ الرقم والتواريخ جديدة ولا يُحفظ شيء تلقائيًا */
+  duplicateFrom?: Invoice | null;
 }) {
   const { t, direction, formatNumber } = useSalesInvoicesI18n();
   const [items, setItems] = useState([
@@ -2735,6 +2579,40 @@ function InvoiceForm({
     if (aiDraft.notes) setNotes(aiDraft.notes);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiDraft, defaultsReady, customerOptions]);
+
+  const duplicateApplied = useRef(false);
+  useEffect(() => {
+    if (!duplicateFrom || !defaultsReady || duplicateApplied.current) return;
+    duplicateApplied.current = true;
+    // العميل يُربط إن كان من العملاء النشطين؛ غير ذلك يختاره المستخدم
+    const option = duplicateFrom.customerId
+      ? customerOptions.find((item) => item.id === duplicateFrom.customerId)
+      : undefined;
+    if (option) {
+      selectCustomerOption(option);
+    } else if (duplicateFrom.customer) {
+      toast({
+        title: t("اختر العميل"),
+        description: t("عميل الفاتورة الأصلية غير موجود في العملاء النشطين؛ اختره أو أضفه"),
+      });
+    }
+    const lines = getInvoiceLines(duplicateFrom);
+    setItems((current) =>
+      lines.length > 0
+        ? lines.map((line, index) => ({
+            id: index + 1,
+            description: line.description,
+            accountCode: String(line.accountCode || current[0]?.accountCode || "411"),
+            quantity: line.quantity > 0 ? line.quantity : 1,
+            unitPrice: line.unitPrice,
+            discount: line.discount,
+            taxPercent: line.taxPercent,
+          }))
+        : current,
+    );
+    if (duplicateFrom.notes) setNotes(duplicateFrom.notes);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [duplicateFrom, defaultsReady, customerOptions]);
 
   const selectCustomerOption = (option: CustomerOption) => {
     setCustomerId(option.id);
@@ -3143,6 +3021,11 @@ function InvoiceForm({
 
       <div className="p-4 space-y-6">
         {aiDraft && <AiDraftBanner draft={aiDraft} partyLinked={!defaultsReady || Boolean(customerId)} />}
+        {duplicateFrom && (
+          <div className="rounded-2xl border border-sky-200 bg-sky-50 px-5 py-3 text-start text-sm font-semibold text-sky-800">
+            {t("فاتورة جديدة منسوخة من")} {duplicateFrom.id} — {t("راجع العميل والبنود قبل الحفظ؛ الرقم والتاريخ جديدان")}
+          </div>
+        )}
         <div className="rounded-2xl bg-white border border-border/50 shadow-sm overflow-hidden animate-fade-in-up">
           <div className="p-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="rounded-xl border border-border/60 bg-muted/20 p-4 space-y-3">

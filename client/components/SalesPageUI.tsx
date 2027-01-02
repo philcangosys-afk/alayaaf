@@ -142,21 +142,37 @@ export function DataTable({
   headers,
   children,
   gradient = "from-slate-800 to-slate-900",
+  minWidthClass = "min-w-[1450px]",
+  stickyLastColumn = false,
+  compact = false,
 }: {
   headers: string[];
   children: ReactNode;
   gradient?: string;
+  /** أقل عرض للجدول قبل ظهور التمرير الأفقي (الافتراضي كما كان) */
+  minWidthClass?: string;
+  /** عمود الإجراءات الأخير ثابت على حافة الجدول أثناء التمرير الأفقي (خلاياه تحمل STICKY_ACTIONS_CELL) */
+  stickyLastColumn?: boolean;
+  /** حشوة أفقية أصغر لرؤوس الأعمدة (للجداول كثيرة الأعمدة) */
+  compact?: boolean;
 }) {
   const { t, direction } = useI18n();
 
   return (
     <div className="rounded-2xl bg-white border border-border/50 shadow-sm overflow-hidden animate-fade-in-up" style={{ animationDelay: "200ms" }}>
       <div className="overflow-x-auto">
-        <table dir={direction} className="w-full min-w-[1450px] text-sm text-start">
+        <table dir={direction} className={cn("w-full text-sm text-start", minWidthClass)}>
           <thead>
             <tr className={cn("bg-gradient-to-l text-white", direction === "ltr" && "bg-gradient-to-r", gradient)}>
-              {headers.map((h) => (
-                <th key={h} className="px-5 py-3.5 text-[12px] font-bold text-start whitespace-nowrap tracking-normal">
+              {headers.map((h, index) => (
+                <th
+                  key={h}
+                  className={cn(
+                    "py-3.5 text-[12px] font-bold text-start whitespace-nowrap tracking-normal",
+                    compact ? "px-3" : "px-5",
+                    stickyLastColumn && index === headers.length - 1 && "sticky end-0 z-10 w-16 bg-[#334155] px-3 text-center",
+                  )}
+                >
                   {t(h)}
                 </th>
               ))}
@@ -168,6 +184,9 @@ export function DataTable({
     </div>
   );
 }
+
+/** خلية عمود الإجراءات الثابت (مع stickyLastColumn) */
+export const STICKY_ACTIONS_CELL = "sticky end-0 z-[1] w-16 bg-white px-3 py-3.5 align-middle text-center [box-shadow:inset_1px_0_0_rgb(226_232_240)] rtl:[box-shadow:inset_-1px_0_0_rgb(226_232_240)]";
 
 /* ── Action Buttons ── */
 export function ActionBtn({

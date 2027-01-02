@@ -13,6 +13,8 @@ import {
   ShoppingCart,
   Download,
   Save,
+  Copy,
+  Printer,
 } from "lucide-react";
 import {
   cn,
@@ -27,7 +29,7 @@ import {
   FilterSelect,
   FilterActions,
   DataTable,
-  ActionBtn,
+  STICKY_ACTIONS_CELL,
   FormHeaderBar,
   FormCard,
   SectionHeader,
@@ -37,6 +39,7 @@ import {
   SecondaryBtn,
 } from "@/components/SalesPageUI";
 import { toast } from "@/hooks/use-toast";
+import RowActionsMenu from "@/components/sales/RowActionsMenu";
 import { supabase } from "@/lib/supabaseClient";
 import { useI18n } from "@/i18n";
 
@@ -188,6 +191,9 @@ function useSalesOrdersI18n() {
         : i18n.t(value),
   };
 }
+
+// SL-01: أمر البيع المسودة وحده يُحذف (المؤكد أو المسلَّم مستند صادر)
+const DELETABLE_ORDER_STATUSES = new Set(["draft"]);
 
 const getStatusLabel = (status: string, t: (value: string) => string) =>
   t(statusLabelKeys[status] ?? status);
@@ -370,6 +376,23 @@ export default function SalesOrders() {
     setOrders((prev) => prev.map((row) => (row.id === order.id ? order : row)));
   };
 
+  // SL-01: تكرار أمر كمسودة أمر جديد، وحذف الأمر المسودة فقط
+  const [duplicateFrom, setDuplicateFrom] = useState<SalesOrder | null>(null);
+  const handleDelete = async (order: SalesOrder) => {
+    if (!DELETABLE_ORDER_STATUSES.has(order.status)) {
+      toast({ title: t("لا يُحذف إلا أمر البيع المسودة"), variant: "destructive" });
+      return;
+    }
+    if (!confirm(`${t("هل تريد حذف أمر البيع؟")} ${order.id}`)) return;
+    const { error } = await supabase.from("sales_orders").delete().eq("id", order.id).eq("status", order.status);
+    if (error) {
+      toast({ title: t("تعذر حذف أمر البيع"), description: error.message, variant: "destructive" });
+      return;
+    }
+    setOrders((prev) => prev.filter((row) => row.id !== order.id));
+    toast({ title: t("تم حذف أمر البيع"), description: `${t("الأمر")}: ${order.id}` });
+  };
+
   const handleDownloadPdf = (order: SalesOrder) => {
     const printWindow = window.open("", "_blank");
     if (!printWindow) {
@@ -472,7 +495,15 @@ export default function SalesOrders() {
       <div className="mx-auto max-w-7xl">
         {view === "list" && (
           <OrdersList
-            onCreateClick={() => setView("create")}
+            onCreateClick={() => {
+              setDuplicateFrom(null);
+              setView("create");
+            }}
+            onDuplicate={(order) => {
+              setDuplicateFrom(order);
+              setView("create");
+            }}
+            onDelete={handleDelete}
             onView={(order) => {
               setSelectedOrder(order);
               setView("details");
@@ -486,7 +517,12 @@ export default function SalesOrders() {
           />
         )}
         {view === "create" && (
-          <OrderForm onBack={() => setView("list")} onSaved={handleSaved} />
+          <OrderForm
+            key={duplicateFrom ? `duplicate-${duplicateFrom.id}` : "blank"}
+            duplicateFrom={duplicateFrom}
+            onBack={() => setView("list")}
+            onSaved={handleSaved}
+          />
         )}
         {view === "details" && selectedOrder && (
           <OrderDetails order={selectedOrder} onBack={() => setView("list")} />
@@ -505,12 +541,16 @@ export default function SalesOrders() {
 
 function OrdersList({
   onCreateClick,
+  onDuplicate,
+  onDelete,
   onView,
   onEdit,
   onDownloadPdf,
   orders,
 }: {
   onCreateClick: () => void;
+  onDuplicate: (order: SalesOrder) => void;
+  onDelete: (order: SalesOrder) => void;
   onView: (order: SalesOrder) => void;
   onEdit: (order: SalesOrder) => void;
   onDownloadPdf: (order: SalesOrder) => void;
@@ -559,18 +599,28 @@ function OrdersList({
         <FilterActions onReset={() => { setSearch(""); setCustomerFilter("الكل"); setStatusFilter(""); }} />
       </FilterBar>
 
+      {/* SL-01: الجدول من اليمين: الرقم ثم العميل ثم التواريخ ثم الحالة ثم المراجع والإجمالي، والإجراءات (⋮) في أقصى اليسار */}
       <DataTable
-        headers={["الإجراءات", "الحالة", "رقم عرض السعر", "الإجمالي", "العميل", "تاريخ التسليم", "تاريخ الأمر", "رقم الأمر"].map(t)}
+        headers={["رقم الأمر", "العميل", "تاريخ الأمر", "تاريخ التسليم", "الحالة", "رقم عرض السعر", "الإجمالي", "الإجراءات"].map(t)}
         gradient="from-[#1e293b] to-[#334155]"
+        minWidthClass="min-w-[980px]"
+        stickyLastColumn
       >
         {filteredOrders.map((order, i) => (
           <tr key={order.id} className={cn("hover:bg-muted/30 transition-colors", i % 2 !== 0 && "bg-muted/10")}>
-            <td className="px-5 py-3.5 align-middle">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <ActionBtn icon={Eye} label={t("عرض")} color="blue" onClick={() => onView(order)} />
-                <ActionBtn icon={Edit} label={t("تعديل")} color="emerald" onClick={() => onEdit(order)} />
-                <ActionBtn icon={Download} label="PDF" color="slate" onClick={() => onDownloadPdf(order)} />
-              </div>
+            <td className="px-5 py-3.5 align-middle text-start font-bold text-primary whitespace-nowrap">
+              <button type="button" onClick={() => onView(order)} className="hover:underline">
+                {order.id}
+              </button>
+            </td>
+            <td className="px-5 py-3.5 align-middle text-start text-foreground font-medium">
+              {order.customer}
+            </td>
+            <td className="px-5 py-3.5 align-middle text-start text-muted-foreground text-[13px] whitespace-nowrap">
+              {order.date ? formatDate(order.date) : "-"}
+            </td>
+            <td className="px-5 py-3.5 align-middle text-start text-muted-foreground text-[13px] whitespace-nowrap">
+              {order.deliveryDate ? formatDate(order.deliveryDate) : "-"}
             </td>
             <td className="px-5 py-3.5 align-middle text-start space-y-1">
               <span className="inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-[11px] font-bold whitespace-nowrap bg-slate-50 text-slate-700 border-slate-200">
@@ -582,23 +632,24 @@ function OrdersList({
                 </span>
               )}
             </td>
-            <td className="px-5 py-3.5 align-middle text-start text-primary hover:underline cursor-pointer font-medium">
-              {order.quotationId}
+            <td className="px-5 py-3.5 align-middle text-start text-primary font-medium whitespace-nowrap">
+              {order.quotationId || "-"}
             </td>
             <td className="px-5 py-3.5 align-middle text-start whitespace-nowrap font-bold text-primary">
               {formatStoredTotal(order.total, formatNumber, t)}
             </td>
-            <td className="px-5 py-3.5 align-middle text-start text-foreground font-medium">
-              {order.customer}
-            </td>
-            <td className="px-5 py-3.5 align-middle text-start text-muted-foreground text-[13px]">
-              {order.deliveryDate ? formatDate(order.deliveryDate) : "-"}
-            </td>
-            <td className="px-5 py-3.5 align-middle text-start text-muted-foreground text-[13px]">
-              {order.date ? formatDate(order.date) : "-"}
-            </td>
-            <td className="px-5 py-3.5 align-middle text-start font-bold text-primary hover:underline cursor-pointer">
-              {order.id}
+            <td className={STICKY_ACTIONS_CELL}>
+              <RowActionsMenu
+                label={t("الإجراءات")}
+                actions={[
+                  { key: "view", label: t("عرض الأمر"), icon: Eye, onSelect: () => onView(order) },
+                  { key: "edit", label: t("تعديل"), icon: Edit, onSelect: () => onEdit(order) },
+                  { key: "duplicate", label: t("تكرار كأمر جديد"), icon: Copy, onSelect: () => onDuplicate(order) },
+                  { key: "pdf", label: t("طباعة / PDF"), icon: Printer, separated: true, onSelect: () => onDownloadPdf(order) },
+                  // الحذف لأمر البيع المسودة فقط
+                  { key: "delete", label: t("حذف المسودة"), icon: Trash2, tone: "danger", separated: true, hidden: !DELETABLE_ORDER_STATUSES.has(order.status), onSelect: () => onDelete(order) },
+                ]}
+              />
             </td>
           </tr>
         ))}
@@ -1056,28 +1107,36 @@ function OrderEdit({
 function OrderForm({
   onBack,
   onSaved,
+  duplicateFrom = null,
 }: {
   onBack: () => void;
   onSaved: (order: SalesOrder) => void;
+  /** SL-01: تكرار أمر: العميل والمستودع والبنود والملاحظات؛ الرقم والتواريخ جديدة */
+  duplicateFrom?: SalesOrder | null;
 }) {
   const { t, direction, formatNumber } = useSalesOrdersI18n();
+  const duplicateLines = duplicateFrom ? getOrderLines(duplicateFrom).items : [];
   const [quotationId, setQuotationId] = useState("");
-  const [warehouse, setWarehouse] = useState("");
+  const [warehouse, setWarehouse] = useState(duplicateFrom?.warehouse ?? "");
   const [deliveryDate, setDeliveryDate] = useState(() => riyadhDateString(7));
   const [orderDate, setOrderDate] = useState(() => riyadhDateString());
-  const [customer, setCustomer] = useState("");
-  const [notes, setNotes] = useState("");
+  const [customer, setCustomer] = useState(duplicateFrom?.customer ?? "");
+  const [notes, setNotes] = useState(duplicateFrom?.notes ?? "");
   const saveInFlight = useRef(false);
-  const [items, setItems] = useState<OrderItem[]>([
-    {
-      id: 1,
-      description: "",
-      quantity: 1,
-      price: 0,
-      discount: 0,
-      taxPercent: SAUDI_STANDARD_VAT_RATE,
-    },
-  ]);
+  const [items, setItems] = useState<OrderItem[]>(
+    duplicateLines.length > 0
+      ? duplicateLines.map((line, index) => ({ ...line, id: index + 1 }))
+      : [
+          {
+            id: 1,
+            description: "",
+            quantity: 1,
+            price: 0,
+            discount: 0,
+            taxPercent: SAUDI_STANDARD_VAT_RATE,
+          },
+        ],
+  );
 
   const handleAddItem = () => {
     setItems((prev) => [
@@ -1216,6 +1275,12 @@ function OrderForm({
           <ArrowLeftRight className="h-4 w-4" />
         </button>
       </div>
+
+      {duplicateFrom && (
+        <div className="mx-4 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-start text-sm font-semibold text-sky-800">
+          {t("أمر جديد منسوخ من")} {duplicateFrom.id} — {t("راجع البيانات قبل الحفظ؛ الرقم والتاريخ جديدان")}
+        </div>
+      )}
 
       <div className="p-4 space-y-6">
         <div className="rounded-2xl bg-white border border-border/50 shadow-sm overflow-hidden animate-fade-in-up">

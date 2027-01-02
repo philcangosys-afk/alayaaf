@@ -238,6 +238,7 @@ export async function loadTreasuryStatement(accountCode: string, from: string, t
 export const REFERENCE_TYPE_LABELS: Record<string, string> = {
   sales_invoice: "فاتورة مبيعات",
   customer_payment: "سند قبض",
+  customer_payment_reversal: "عكس سند قبض",
   purchase_invoice: "فاتورة مشتريات",
   purchase_payment: "سداد مورد",
   purchase_payment_reversal: "عكس سداد مورد",
